@@ -249,10 +249,10 @@ func (p *Portal) handleWechatRevoke(source *User, message *wechat.Event) {
 	}
 
 	intent := p.bridge.GetPuppetByUID(types.NewUserUID(message.From.ID)).IntentFor(p)
-	_, err := intent.RedactEvent(p.MXID, msg.MXID)
+	_, err := intent.RedactEvent(context.TODO(), p.MXID, msg.MXID)
 	if err != nil {
 		if errors.Is(err, mautrix.MForbidden) {
-			_, err = p.MainIntent().RedactEvent(p.MXID, msg.MXID)
+			_, err = p.MainIntent().RedactEvent(context.TODO(), p.MXID, msg.MXID)
 			if err != nil {
 				p.log.Error().Msgf("Failed to redact %s: %v", msg.MsgID, err)
 			}
@@ -407,8 +407,8 @@ func (p *Portal) convertWechatMedia(source *User, msg *wechat.Event, intent *app
 
 	binary := data.Binary
 	if msg.Type == wechat.EventAudio {
-		if binary, err = silk2ogg(data.Binary); err != nil {
-			return p.makeMediaBridgeFailureMessage(msgID, errors.New("failed to convert silk audio to ogg format"), converted)
+		if binary, err = convertAudioToOgg(data.Binary); err != nil {
+			return p.makeMediaBridgeFailureMessage(msgID, errors.New("failed to convert audio to ogg format"), converted)
 		}
 	}
 
@@ -555,7 +555,7 @@ func (p *Portal) finishHandling(existing *database.Message, msgId string, ts tim
 }
 
 func (p *Portal) kickExtraUsers(participantMap map[types.UID]bool) {
-	members, err := p.MainIntent().JoinedMembers(p.MXID)
+	members, err := p.MainIntent().JoinedMembers(context.TODO(), p.MXID)
 	if err != nil {
 		p.log.Warn().Msgf("Failed to get member list: %v", err)
 		return
@@ -565,7 +565,7 @@ func (p *Portal) kickExtraUsers(participantMap map[types.UID]bool) {
 		if ok {
 			_, shouldBePresent := participantMap[uid]
 			if !shouldBePresent {
-				_, err = p.MainIntent().KickUser(p.MXID, &mautrix.ReqKickUser{
+				_, err = p.MainIntent().KickUser(context.TODO(), p.MXID, &mautrix.ReqKickUser{
 					UserID: member,
 					Reason: "User had left this WeChat chat",
 				})
@@ -591,7 +591,7 @@ func (p *Portal) syncParticipant(source *User, participant string, puppet *Puppe
 		p.ensureUserInvited(user)
 	}
 	if user == nil || !puppet.IntentFor(p).IsCustomPuppet {
-		err := puppet.IntentFor(p).EnsureJoined(p.MXID)
+		err := puppet.IntentFor(p).EnsureJoined(context.TODO(), p.MXID)
 		if err != nil {
 			p.log.Warn().Msgf("Failed to make puppet of %s join %s: %v", participant, p.MXID, err)
 		}
@@ -600,7 +600,7 @@ func (p *Portal) syncParticipant(source *User, participant string, puppet *Puppe
 
 func (p *Portal) SyncParticipants(source *User, metadata *wechat.GroupInfo, forceAvatarSync bool) {
 	changed := false
-	levels, err := p.MainIntent().PowerLevels(p.MXID)
+	levels, err := p.MainIntent().PowerLevels(context.TODO(), p.MXID)
 	if err != nil {
 		levels = p.GetBasePowerLevels()
 		changed = true
@@ -640,7 +640,7 @@ func (p *Portal) SyncParticipants(source *User, metadata *wechat.GroupInfo, forc
 	}
 
 	if changed {
-		_, err = p.MainIntent().SetPowerLevels(p.MXID, levels)
+		_, err = p.MainIntent().SetPowerLevels(context.TODO(), p.MXID, levels)
 		if err != nil {
 			p.log.Error().Msgf("Failed to change power levels: %v", err)
 		}
@@ -662,12 +662,12 @@ func (p *Portal) UpdateRoomNickname(source *User, wxid string) {
 	roomNickname, _ := p.bridge.Config.Bridge.FormatDisplayname(
 		*types.NewContact(wxid, groupNickname, groupNickname),
 	)
-	memberContent := puppet.IntentFor(p).Member(p.MXID, puppet.MXID)
+	memberContent := puppet.IntentFor(p).Member(context.TODO(), p.MXID, puppet.MXID)
 	if memberContent.Displayname != roomNickname {
 		memberContent.Displayname = roomNickname
-		if _, err := puppet.DefaultIntent().SendStateEvent(
+		if _, err := puppet.DefaultIntent().SendStateEvent(context.TODO(),
 			p.MXID, event.StateMember, puppet.MXID.String(), memberContent); err == nil {
-			p.bridge.AS.StateStore.SetMember(p.MXID, puppet.MXID, memberContent)
+			p.bridge.AS.StateStore.SetMember(context.TODO(), p.MXID, puppet.MXID, memberContent)
 		}
 	}
 }
@@ -689,9 +689,9 @@ func (p *Portal) UpdateAvatar(user *User, setBy types.UID, updateInfo bool) bool
 		if !setBy.IsEmpty() {
 			intent = p.bridge.GetPuppetByUID(setBy).IntentFor(p)
 		}
-		_, err := intent.SetRoomAvatar(p.MXID, p.AvatarURL)
+		_, err := intent.SetRoomAvatar(context.TODO(), p.MXID, p.AvatarURL)
 		if errors.Is(err, mautrix.MForbidden) && intent != p.MainIntent() {
-			_, err = p.MainIntent().SetRoomAvatar(p.MXID, p.AvatarURL)
+			_, err = p.MainIntent().SetRoomAvatar(context.TODO(), p.MXID, p.AvatarURL)
 		}
 		if err != nil {
 			p.log.Warn().Msgf("Failed to set room avatar: %v", err)
@@ -702,7 +702,7 @@ func (p *Portal) UpdateAvatar(user *User, setBy types.UID, updateInfo bool) bool
 	}
 
 	if updateInfo {
-		p.UpdateBridgeInfo()
+		p.UpdateBridgeInfo(context.TODO())
 		p.Update(nil)
 	}
 
@@ -719,20 +719,20 @@ func (p *Portal) UpdateName(name string, setBy types.UID, updateInfo bool) bool 
 		}
 
 		if len(p.MXID) > 0 && !p.shouldSetDMRoomMetadata() {
-			p.UpdateBridgeInfo()
+			p.UpdateBridgeInfo(context.TODO())
 		} else if len(p.MXID) > 0 {
 			intent := p.MainIntent()
 			if !setBy.IsEmpty() {
 				intent = p.bridge.GetPuppetByUID(setBy).IntentFor(p)
 			}
-			_, err := intent.SetRoomName(p.MXID, name)
+			_, err := intent.SetRoomName(context.TODO(), p.MXID, name)
 			if errors.Is(err, mautrix.MForbidden) && intent != p.MainIntent() {
-				_, err = p.MainIntent().SetRoomName(p.MXID, name)
+				_, err = p.MainIntent().SetRoomName(context.TODO(), p.MXID, name)
 			}
 			if err == nil {
 				p.NameSet = true
 				if updateInfo {
-					p.UpdateBridgeInfo()
+					p.UpdateBridgeInfo(context.TODO())
 				}
 
 				return true
@@ -755,14 +755,14 @@ func (p *Portal) UpdateTopic(topic string, setBy types.UID, updateInfo bool) boo
 		if !setBy.IsEmpty() {
 			intent = p.bridge.GetPuppetByUID(setBy).IntentFor(p)
 		}
-		_, err := intent.SetRoomTopic(p.MXID, topic)
+		_, err := intent.SetRoomTopic(context.TODO(), p.MXID, topic)
 		if errors.Is(err, mautrix.MForbidden) && intent != p.MainIntent() {
-			_, err = p.MainIntent().SetRoomTopic(p.MXID, topic)
+			_, err = p.MainIntent().SetRoomTopic(context.TODO(), p.MXID, topic)
 		}
 		if err == nil {
 			p.TopicSet = true
 			if updateInfo {
-				p.UpdateBridgeInfo()
+				p.UpdateBridgeInfo(context.TODO())
 				p.Update(nil)
 			}
 
@@ -819,7 +819,7 @@ func (p *Portal) UpdateMatrixRoom(user *User, groupInfo *wechat.GroupInfo, force
 	if update || p.LastSync.Add(24*time.Hour).Before(time.Now()) {
 		p.LastSync = time.Now()
 		p.Update(nil)
-		p.UpdateBridgeInfo()
+		p.UpdateBridgeInfo(context.TODO())
 	}
 
 	return true
@@ -852,6 +852,28 @@ func (p *Portal) GetBasePowerLevels() *event.PowerLevelsEventContent {
 	}
 }
 
+// defaultRoomVersion returns the homeserver's default room version, or ""
+// when it cannot be determined.
+func (p *Portal) defaultRoomVersion(intent *appservice.IntentAPI) string {
+	caps, err := intent.Capabilities(context.TODO())
+	if err != nil || caps == nil || caps.RoomVersions == nil {
+		p.log.Warn().Err(err).Msg("Failed to read default room version from capabilities")
+		return ""
+	}
+	return caps.RoomVersions.Default
+}
+
+// roomVersionPrivilegesCreators reports whether creators of rooms with this
+// version are implicitly privileged and must not appear in power_levels.users.
+func roomVersionPrivilegesCreators(version string) bool {
+	switch version {
+	case "org.matrix.hydra.11":
+		return true
+	}
+	n, err := strconv.Atoi(version)
+	return err == nil && n >= 12
+}
+
 func (p *Portal) applyPowerLevelFixes(levels *event.PowerLevelsEventContent) bool {
 	changed := false
 	changed = levels.EnsureEventLevel(event.EventReaction, 0) || changed
@@ -861,7 +883,7 @@ func (p *Portal) applyPowerLevelFixes(levels *event.PowerLevelsEventContent) boo
 }
 
 func (p *Portal) ChangeAdminStatus(uids []types.UID, setAdmin bool) id.EventID {
-	levels, err := p.MainIntent().PowerLevels(p.MXID)
+	levels, err := p.MainIntent().PowerLevels(context.TODO(), p.MXID)
 	if err != nil {
 		levels = p.GetBasePowerLevels()
 	}
@@ -882,7 +904,7 @@ func (p *Portal) ChangeAdminStatus(uids []types.UID, setAdmin bool) id.EventID {
 	}
 
 	if changed {
-		resp, err := p.MainIntent().SetPowerLevels(p.MXID, levels)
+		resp, err := p.MainIntent().SetPowerLevels(context.TODO(), p.MXID, levels)
 		if err != nil {
 			p.log.Error().Msgf("Failed to change power levels: %v", err)
 		} else {
@@ -894,7 +916,7 @@ func (p *Portal) ChangeAdminStatus(uids []types.UID, setAdmin bool) id.EventID {
 }
 
 func (p *Portal) RestrictMessageSending(restrict bool) id.EventID {
-	levels, err := p.MainIntent().PowerLevels(p.MXID)
+	levels, err := p.MainIntent().PowerLevels(context.TODO(), p.MXID)
 	if err != nil {
 		levels = p.GetBasePowerLevels()
 	}
@@ -910,7 +932,7 @@ func (p *Portal) RestrictMessageSending(restrict bool) id.EventID {
 	}
 
 	levels.EventsDefault = newLevel
-	resp, err := p.MainIntent().SetPowerLevels(p.MXID, levels)
+	resp, err := p.MainIntent().SetPowerLevels(context.TODO(), p.MXID, levels)
 	if err != nil {
 		p.log.Error().Msgf("Failed to change power levels: %v", err)
 		return ""
@@ -920,7 +942,7 @@ func (p *Portal) RestrictMessageSending(restrict bool) id.EventID {
 }
 
 func (p *Portal) RestrictMetadataChanges(restrict bool) id.EventID {
-	levels, err := p.MainIntent().PowerLevels(p.MXID)
+	levels, err := p.MainIntent().PowerLevels(context.TODO(), p.MXID)
 	if err != nil {
 		levels = p.GetBasePowerLevels()
 	}
@@ -934,7 +956,7 @@ func (p *Portal) RestrictMetadataChanges(restrict bool) id.EventID {
 	changed = levels.EnsureEventLevel(event.StateRoomAvatar, newLevel) || changed
 	changed = levels.EnsureEventLevel(event.StateTopic, newLevel) || changed
 	if changed {
-		resp, err := p.MainIntent().SetPowerLevels(p.MXID, levels)
+		resp, err := p.MainIntent().SetPowerLevels(context.TODO(), p.MXID, levels)
 		if err != nil {
 			p.log.Error().Msgf("Failed to change power levels: %v", err)
 		} else {
@@ -969,19 +991,19 @@ func (p *Portal) getBridgeInfo() (string, event.BridgeEventContent) {
 	return p.getBridgeInfoStateKey(), bridgeInfo
 }
 
-func (p *Portal) UpdateBridgeInfo() {
+func (p *Portal) UpdateBridgeInfo(ctx context.Context) {
 	if len(p.MXID) == 0 {
 		p.log.Debug().Msgf("Not updating bridge info: no Matrix room created")
 		return
 	}
 	p.log.Debug().Msgf("Updating bridge info...")
 	stateKey, content := p.getBridgeInfo()
-	_, err := p.MainIntent().SendStateEvent(p.MXID, event.StateBridge, stateKey, content)
+	_, err := p.MainIntent().SendStateEvent(context.TODO(), p.MXID, event.StateBridge, stateKey, content)
 	if err != nil {
 		p.log.Warn().Msgf("Failed to update m.bridge: %v", err)
 	}
 	// TODO remove this once https://github.com/matrix-org/matrix-doc/pull/2346 is in spec
-	_, err = p.MainIntent().SendStateEvent(p.MXID, event.StateHalfShotBridge, stateKey, content)
+	_, err = p.MainIntent().SendStateEvent(context.TODO(), p.MXID, event.StateHalfShotBridge, stateKey, content)
 	if err != nil {
 		p.log.Warn().Msgf("Failed to update uk.half-shot.bridge: %v", err)
 	}
@@ -1011,7 +1033,7 @@ func (p *Portal) CreateMatrixRoom(user *User, groupInfo *wechat.GroupInfo, isFul
 	defer p.roomCreateLock.Unlock()
 
 	intent := p.MainIntent()
-	if err := intent.EnsureRegistered(); err != nil {
+	if err := intent.EnsureRegistered(context.TODO()); err != nil {
 		return err
 	}
 
@@ -1049,10 +1071,22 @@ func (p *Portal) CreateMatrixRoom(user *User, groupInfo *wechat.GroupInfo, isFul
 
 	bridgeInfoStateKey, bridgeInfo := p.getBridgeInfo()
 
+	// Room version 12 (and its hydra preview) rejects initial power_levels
+	// that list the creator in content.users, because creators are implicitly
+	// privileged there. Older room versions do the opposite: power_level
+	// overrides replace the default, so a creator missing from users drops to
+	// users_default (0) and the following initial state (m.bridge, state
+	// level 99) fails with M_FORBIDDEN. Only drop the creator when the room
+	// will actually be created with a creator-privileged version.
+	initialPowerLevels := p.GetBasePowerLevels()
+	if roomVersionPrivilegesCreators(p.defaultRoomVersion(intent)) {
+		delete(initialPowerLevels.Users, intent.UserID)
+	}
+
 	initialState := []*event.Event{{
 		Type: event.StatePowerLevels,
 		Content: event.Content{
-			Parsed: p.GetBasePowerLevels(),
+			Parsed: initialPowerLevels,
 		},
 	}, {
 		Type:     event.StateBridge,
@@ -1084,7 +1118,7 @@ func (p *Portal) CreateMatrixRoom(user *User, groupInfo *wechat.GroupInfo, isFul
 		initialState = append(initialState, &event.Event{
 			Type: event.StateRoomAvatar,
 			Content: event.Content{
-				Parsed: event.RoomAvatarEventContent{URL: p.AvatarURL},
+				Parsed: event.RoomAvatarEventContent{URL: p.AvatarURL.CUString()},
 			},
 		})
 		p.AvatarSet = true
@@ -1110,7 +1144,7 @@ func (p *Portal) CreateMatrixRoom(user *User, groupInfo *wechat.GroupInfo, isFul
 		req.Name = ""
 	}
 
-	resp, err := intent.CreateRoom(req)
+	resp, err := intent.CreateRoom(context.TODO(), req)
 	if err != nil {
 		return err
 	}
@@ -1126,7 +1160,7 @@ func (p *Portal) CreateMatrixRoom(user *User, groupInfo *wechat.GroupInfo, isFul
 	p.Update(nil)
 
 	for _, userID := range invite {
-		p.bridge.StateStore.SetMembership(p.MXID, userID, event.MembershipInvite)
+		p.bridge.StateStore.SetMembership(context.TODO(), p.MXID, userID, event.MembershipInvite)
 	}
 
 	p.ensureUserInvited(user)
@@ -1142,7 +1176,7 @@ func (p *Portal) CreateMatrixRoom(user *User, groupInfo *wechat.GroupInfo, isFul
 		puppet := user.bridge.GetPuppetByUID(p.Key.UID)
 
 		if p.bridge.Config.Bridge.Encryption.Default {
-			err = p.bridge.Bot.EnsureJoined(p.MXID)
+			err = p.bridge.Bot.EnsureJoined(context.TODO(), p.MXID)
 			if err != nil {
 				p.log.Error().Msgf("Failed to join created portal with bridge bot for e2be: %v", err)
 			}
@@ -1151,7 +1185,7 @@ func (p *Portal) CreateMatrixRoom(user *User, groupInfo *wechat.GroupInfo, isFul
 		user.UpdateDirectChats(map[id.UserID][]id.RoomID{puppet.MXID: {p.MXID}})
 	}
 
-	firstEventResp, err := p.MainIntent().SendMessageEvent(p.MXID, PortalCreationDummyEvent, struct{}{})
+	firstEventResp, err := p.MainIntent().SendMessageEvent(context.TODO(), p.MXID, PortalCreationDummyEvent, struct{}{})
 	if err != nil {
 		p.log.Error().Msgf("Failed to send dummy event to mark portal creation: %v", err)
 	} else {
@@ -1167,7 +1201,7 @@ func (p *Portal) addToSpace(user *User) {
 	if len(spaceID) == 0 || user.IsInSpace(p.Key) {
 		return
 	}
-	_, err := p.bridge.Bot.SendStateEvent(spaceID, event.StateSpaceChild, p.MXID.String(), &event.SpaceChildEventContent{
+	_, err := p.bridge.Bot.SendStateEvent(context.TODO(), spaceID, event.StateSpaceChild, p.MXID.String(), &event.SpaceChildEventContent{
 		Via: []string{p.bridge.Config.Homeserver.Domain},
 	})
 	if err != nil {
@@ -1202,7 +1236,7 @@ func (p *Portal) SetReply(content *event.MessageEventContent, replyTo *ReplyInfo
 	if message == nil || message.IsFakeMXID() {
 		return false
 	}
-	evt, err := p.MainIntent().GetEvent(p.MXID, message.MXID)
+	evt, err := p.MainIntent().GetEvent(context.TODO(), p.MXID, message.MXID)
 	if err != nil {
 		p.log.Warn().Msgf("Failed to get reply target: %v", err)
 		content.RelatesTo = (&event.RelatesTo{}).SetReplyTo(message.MXID)
@@ -1210,7 +1244,7 @@ func (p *Portal) SetReply(content *event.MessageEventContent, replyTo *ReplyInfo
 	}
 	_ = evt.Content.ParseRaw(evt.Type)
 	if evt.Type == event.EventEncrypted {
-		decryptedEvt, err := p.bridge.Crypto.Decrypt(evt)
+		decryptedEvt, err := p.bridge.Crypto.Decrypt(context.TODO(), evt)
 		if err != nil {
 			p.log.Warn().Msgf("Failed to decrypt reply target: %v", err)
 		} else {
@@ -1232,7 +1266,7 @@ func (p *Portal) encrypt(intent *appservice.IntentAPI, content *event.Content, e
 	p.encryptLock.Lock()
 	defer p.encryptLock.Unlock()
 
-	err := p.bridge.Crypto.Encrypt(p.MXID, eventType, content)
+	err := p.bridge.Crypto.Encrypt(context.TODO(), p.MXID, eventType, content)
 	if err != nil {
 		return eventType, fmt.Errorf("failed to encrypt event: %w", err)
 	}
@@ -1248,11 +1282,11 @@ func (p *Portal) sendMessage(intent *appservice.IntentAPI, eventType event.Type,
 		return nil, err
 	}
 
-	_, _ = intent.UserTyping(p.MXID, false, 0)
+	_, _ = intent.UserTyping(context.TODO(), p.MXID, false, 0)
 	if timestamp == 0 {
-		return intent.SendMessageEvent(p.MXID, eventType, &wrappedContent)
+		return intent.SendMessageEvent(context.TODO(), p.MXID, eventType, &wrappedContent)
 	} else {
-		return intent.SendMassagedMessageEvent(p.MXID, eventType, &wrappedContent, timestamp)
+		return intent.SendMassagedMessageEvent(context.TODO(), p.MXID, eventType, &wrappedContent, timestamp)
 	}
 }
 
@@ -1289,13 +1323,13 @@ func (p *Portal) uploadMedia(intent *appservice.IntentAPI, data []byte, content 
 	}
 	var mxc id.ContentURI
 	if p.bridge.Config.Homeserver.AsyncMedia {
-		uploaded, err := intent.UploadAsync(req)
+		uploaded, err := intent.UploadAsync(context.TODO(), req)
 		if err != nil {
 			return err
 		}
 		mxc = uploaded.ContentURI
 	} else {
-		uploaded, err := intent.UploadMedia(req)
+		uploaded, err := intent.UploadMedia(context.TODO(), req)
 		if err != nil {
 			return err
 		}
@@ -1334,7 +1368,7 @@ func (p *Portal) preprocessMatrixMedia(content *event.MessageEventContent) (stri
 	if err != nil {
 		return fileName, nil, err
 	}
-	data, err := p.MainIntent().DownloadBytesContext(context.Background(), mxc)
+	data, err := p.MainIntent().DownloadBytes(context.TODO(), mxc)
 	if err != nil {
 		return fileName, nil, exerrors.NewDualError(errMediaDownloadFailed, err)
 	}
@@ -1498,7 +1532,7 @@ func (p *Portal) replyFailure(sender *User, evt *event.Event, text string) {
 
 	_ = evt.Content.ParseRaw(evt.Type)
 	if evt.Type == event.EventEncrypted {
-		decryptedEvt, err := p.bridge.Crypto.Decrypt(evt)
+		decryptedEvt, err := p.bridge.Crypto.Decrypt(context.TODO(), evt)
 		if err != nil {
 			p.log.Warn().Msgf("Failed to decrypt reply target: %v", err)
 		} else {
@@ -1533,7 +1567,7 @@ func (p *Portal) Delete() {
 }
 
 func (p *Portal) GetMatrixUsers() ([]id.UserID, error) {
-	members, err := p.MainIntent().JoinedMembers(p.MXID)
+	members, err := p.MainIntent().JoinedMembers(context.TODO(), p.MXID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get member list: %w", err)
 	}
@@ -1567,7 +1601,7 @@ func (p *Portal) Cleanup(puppetsOnly bool) {
 		return
 	}
 	intent := p.MainIntent()
-	members, err := intent.JoinedMembers(p.MXID)
+	members, err := intent.JoinedMembers(context.TODO(), p.MXID)
 	if err != nil {
 		p.log.Error().Msgf("Failed to get portal members for cleanup: %v", err)
 		return
@@ -1578,18 +1612,18 @@ func (p *Portal) Cleanup(puppetsOnly bool) {
 		}
 		puppet := p.bridge.GetPuppetByMXID(member)
 		if puppet != nil {
-			_, err = puppet.DefaultIntent().LeaveRoom(p.MXID)
+			_, err = puppet.DefaultIntent().LeaveRoom(context.TODO(), p.MXID)
 			if err != nil {
 				p.log.Error().Msgf("Error leaving as puppet while cleaning up portal: %v", err)
 			}
 		} else if !puppetsOnly {
-			_, err = intent.KickUser(p.MXID, &mautrix.ReqKickUser{UserID: member, Reason: "Deleting portal"})
+			_, err = intent.KickUser(context.TODO(), p.MXID, &mautrix.ReqKickUser{UserID: member, Reason: "Deleting portal"})
 			if err != nil {
 				p.log.Error().Msgf("Error kicking user while cleaning up portal: %v", err)
 			}
 		}
 	}
-	_, err = intent.LeaveRoom(p.MXID)
+	_, err = intent.LeaveRoom(context.TODO(), p.MXID)
 	if err != nil {
 		p.log.Error().Msgf("Error leaving with main intent while cleaning up portal: %v", err)
 	}

@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
@@ -83,9 +84,9 @@ func (m *Message) Insert(txn dbutil.Transaction) {
 
 	var err error
 	if txn != nil {
-		_, err = txn.Exec(query, args...)
+		_, err = txn.ExecContext(context.TODO(), query, args...)
 	} else {
-		_, err = m.db.Exec(query, args...)
+		_, err = m.db.Exec(context.TODO(), query, args...)
 	}
 	if err != nil {
 		m.log.Warn().Msgf("Failed to insert %s %s: %v", m.Chat, m.MsgID, err)
@@ -107,9 +108,9 @@ func (m *Message) UpdateMXID(txn dbutil.Transaction, mxid id.EventID, newType Me
 
 	var err error
 	if txn != nil {
-		_, err = txn.Exec(query, args...)
+		_, err = txn.ExecContext(context.TODO(), query, args...)
 	} else {
-		_, err = m.db.Exec(query, args...)
+		_, err = m.db.Exec(context.TODO(), query, args...)
 	}
 	if err != nil {
 		m.log.Warn().Msgf("Failed to update %s %s: %v", m.Chat, m.MsgID, err)
@@ -124,7 +125,7 @@ func (m *Message) Delete() {
 	args := []interface{}{
 		m.Chat.UID, m.Chat.Receiver, m.MsgID,
 	}
-	_, err := m.db.Exec(query, args...)
+	_, err := m.db.Exec(context.TODO(), query, args...)
 	if err != nil {
 		m.log.Warn().Msgf("Failed to delete %s %s: %v", m.Chat, m.MsgID, err)
 	}

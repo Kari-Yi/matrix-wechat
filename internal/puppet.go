@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -73,7 +74,7 @@ func (p *Puppet) UpdateAvatar(source *User, forceAvatarSync bool, forcePortalSyn
 
 		return changed
 	}
-	err := p.DefaultIntent().SetAvatarURL(p.AvatarURL)
+	err := p.DefaultIntent().SetAvatarURL(context.TODO(), p.AvatarURL)
 	if err != nil {
 		p.log.Warn().Msgf("Failed to set avatar: %v", err)
 	} else {
@@ -90,7 +91,7 @@ func (p *Puppet) UpdateName(contact types.ContactInfo, forcePortalSync bool) boo
 		p.Displayname = newName
 		p.NameQuality = quality
 		p.NameSet = false
-		err := p.DefaultIntent().SetDisplayName(newName)
+		err := p.DefaultIntent().SetDisplayName(context.TODO(), newName)
 		if err == nil {
 			p.log.Debug().Msgf("Updated name %s -> %s", p.Displayname, newName)
 			p.NameSet = true
@@ -125,14 +126,14 @@ func (p *Puppet) updatePortalAvatar() {
 		portal.AvatarSet = false
 		defer portal.Update(nil)
 		if len(portal.MXID) > 0 && !portal.shouldSetDMRoomMetadata() {
-			portal.UpdateBridgeInfo()
+			portal.UpdateBridgeInfo(context.TODO())
 		} else if len(portal.MXID) > 0 {
-			_, err := portal.MainIntent().SetRoomAvatar(portal.MXID, p.AvatarURL)
+			_, err := portal.MainIntent().SetRoomAvatar(context.TODO(), portal.MXID, p.AvatarURL)
 			if err != nil {
 				portal.log.Warn().Msgf("Failed to set avatar: %v", err)
 			} else {
 				portal.AvatarSet = true
-				portal.UpdateBridgeInfo()
+				portal.UpdateBridgeInfo(context.TODO())
 			}
 		}
 	})
@@ -157,7 +158,7 @@ func (p *Puppet) Sync(source *User, contact *types.ContactInfo, forceAvatarSync,
 	p.syncLock.Lock()
 	defer p.syncLock.Unlock()
 
-	err := p.DefaultIntent().EnsureRegistered()
+	err := p.DefaultIntent().EnsureRegistered(context.TODO())
 	if err != nil {
 		p.log.Error().Msgf("Failed to ensure registered: %v", err)
 	}
@@ -332,7 +333,7 @@ func reuploadAvatar(intent *appservice.IntentAPI, url string) (id.ContentURI, er
 	}
 
 	mime := http.DetectContentType(data)
-	resp, err := intent.UploadBytes(data, mime)
+	resp, err := intent.UploadBytes(context.TODO(), data, mime)
 	if err != nil {
 		return id.ContentURI{}, fmt.Errorf("failed to upload avatar to Matrix: %w", err)
 	}

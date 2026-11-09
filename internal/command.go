@@ -73,6 +73,13 @@ var cmdLogin = &commands.FullHandler{
 
 func fnLogin(ce *WrappedCommandEvent) {
 	if ce.User.IsLoggedIn() {
+		// QR-less agents (wcferry) already have the account logged in when the
+		// user runs this command. Make sure the WeChat UID is recorded, otherwise
+		// private-chat portalling refuses Matrix->WeChat messages
+		// (portal.canBridgeFrom compares the UID with the portal receiver).
+		if ce.User.UID.IsEmpty() {
+			ce.User.MarkLogin()
+		}
 		ce.Reply("You're already logged in")
 		return
 	}
@@ -81,6 +88,16 @@ func fnLogin(ce *WrappedCommandEvent) {
 	if err != nil {
 		ce.User.log.Error().Msgf("Failed to connect: %v", err)
 		ce.Reply("Failed to connect: %v", err)
+		return
+	}
+
+	// WeChatFerry-based agents don't support QR login: the account is logged
+	// in directly in the WeChat client window. If the agent already reports
+	// the account as logged in right after connecting, skip the QR flow and
+	// mark the login immediately.
+	if ce.User.IsLoggedIn() {
+		ce.User.MarkLogin()
+		ce.Reply("Login successful.")
 		return
 	}
 
@@ -102,7 +119,7 @@ func fnLogin(ce *WrappedCommandEvent) {
 		if ce.User.IsLoggedIn() {
 			ce.User.MarkLogin()
 
-			_, _ = ce.Bot.RedactEvent(ce.RoomID, qrEventID)
+			_, _ = ce.Bot.RedactEvent(context.TODO(), ce.RoomID, qrEventID)
 			ce.Reply("Login successful.")
 			break
 		}
@@ -126,7 +143,7 @@ func (u *User) sendQR(ce *WrappedCommandEvent, qrCode []byte) (id.EventID, error
 		Body:    "qr.png",
 		URL:     url.CUString(),
 	}
-	resp, err := ce.Bot.SendMessageEvent(ce.RoomID, event.EventMessage, &content)
+	resp, err := ce.Bot.SendMessageEvent(context.TODO(), ce.RoomID, event.EventMessage, &content)
 	if err != nil {
 		u.log.Error().Msgf("Failed to send edited QR code to user: %v", err)
 	}
@@ -136,7 +153,7 @@ func (u *User) sendQR(ce *WrappedCommandEvent, qrCode []byte) (id.EventID, error
 func (u *User) uploadQR(ce *WrappedCommandEvent, qrCode []byte) (id.ContentURI, error) {
 	bot := u.bridge.AS.BotClient()
 
-	resp, err := bot.UploadBytes(qrCode, "image/png")
+	resp, err := bot.UploadBytes(context.TODO(), qrCode, "image/png")
 	if err != nil {
 		u.log.Error().Msgf("Failed to upload QR code: %v", err)
 		ce.Reply("Failed to upload QR code: %v", err)
@@ -189,7 +206,7 @@ func canDeletePortal(portal *Portal, userID id.UserID) bool {
 		return false
 	}
 
-	members, err := portal.MainIntent().JoinedMembers(portal.MXID)
+	members, err := portal.MainIntent().JoinedMembers(context.TODO(), portal.MXID)
 	if err != nil {
 		portal.log.Error().Msgf("Failed to get joined members to check if portal can be deleted by %s: %v", userID, err)
 		return false
@@ -258,7 +275,7 @@ func fnDeleteAllPortals(ce *WrappedCommandEvent) {
 
 	leave := func(portal *Portal) {
 		if len(portal.MXID) > 0 {
-			_, _ = portal.MainIntent().KickUser(portal.MXID, &mautrix.ReqKickUser{
+			_, _ = portal.MainIntent().KickUser(context.TODO(), portal.MXID, &mautrix.ReqKickUser{
 				Reason: "Deleting portal",
 				UserID: ce.User.MXID,
 			})
@@ -269,8 +286,8 @@ func fnDeleteAllPortals(ce *WrappedCommandEvent) {
 		intent := customPuppet.CustomIntent()
 		leave = func(portal *Portal) {
 			if len(portal.MXID) > 0 {
-				_, _ = intent.LeaveRoom(portal.MXID)
-				_, _ = intent.ForgetRoom(portal.MXID)
+				_, _ = intent.LeaveRoom(context.TODO(), portal.MXID)
+				_, _ = intent.ForgetRoom(context.TODO(), portal.MXID)
 			}
 		}
 	}

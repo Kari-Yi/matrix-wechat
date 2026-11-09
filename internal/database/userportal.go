@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"time"
@@ -24,7 +25,7 @@ func (u *User) GetLastReadTS(portal PortalKey) time.Time {
 	}
 
 	var ts int64
-	err := u.db.QueryRow(query, args...).Scan(&ts)
+	err := u.db.QueryRow(context.TODO(), query, args...).Scan(&ts)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		u.log.Warn().Msgf("Failed to scan last read timestamp from user portal table: %v", err)
 	}
@@ -54,7 +55,7 @@ func (u *User) SetLastReadTS(portal PortalKey, ts time.Time) {
 		u.MXID, portal.UID, portal.Receiver, ts.Unix(),
 	}
 
-	_, err := u.db.Exec(query, args...)
+	_, err := u.db.Exec(context.TODO(), query, args...)
 	if err != nil {
 		u.log.Warn().Msgf("Failed to update last read timestamp: %v", err)
 	} else {
@@ -81,7 +82,7 @@ func (u *User) IsInSpace(portal PortalKey) bool {
 	}
 
 	var inSpace bool
-	err := u.db.QueryRow(query, args...).Scan(&inSpace)
+	err := u.db.QueryRow(context.TODO(), query, args...).Scan(&inSpace)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		u.log.Warn().Msgf("Failed to scan in space status from user portal table: %v", err)
 	}
@@ -106,7 +107,7 @@ func (u *User) MarkInSpace(portal PortalKey) {
 		u.MXID, portal.UID, portal.Receiver,
 	}
 
-	_, err := u.db.Exec(query, args...)
+	_, err := u.db.Exec(context.TODO(), query, args...)
 	if err != nil {
 		u.log.Warn().Msgf("Failed to update in space status: %v", err)
 	} else {

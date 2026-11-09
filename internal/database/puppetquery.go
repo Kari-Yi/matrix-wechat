@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/duo/matrix-wechat/internal/types"
@@ -33,7 +34,7 @@ func (pq *PuppetQuery) GetAll() []*Puppet {
 
 	query := fmt.Sprintf("SELECT %s FROM puppet", puppetColumns)
 
-	rows, err := pq.db.Query(query)
+	rows, err := pq.db.Query(context.TODO(), query)
 	if err != nil || rows == nil {
 		return puppets
 	}
@@ -50,7 +51,7 @@ func (pq *PuppetQuery) Get(uid types.UID) *Puppet {
 	query := fmt.Sprintf("SELECT %s FROM puppet WHERE uin=$1", puppetColumns)
 	args := []interface{}{uid.Uin}
 
-	row := pq.db.QueryRow(query, args...)
+	row := pq.db.QueryRow(context.TODO(), query, args...)
 	if row == nil {
 		return nil
 	}
@@ -62,7 +63,7 @@ func (pq *PuppetQuery) GetByCustomMXID(mxid id.UserID) *Puppet {
 	query := fmt.Sprintf("SELECT %s FROM puppet WHERE custom_mxid=$1", puppetColumns)
 	args := []interface{}{mxid}
 
-	row := pq.db.QueryRow(query, args...)
+	row := pq.db.QueryRow(context.TODO(), query, args...)
 	if row == nil {
 		return nil
 	}
@@ -75,7 +76,7 @@ func (pq *PuppetQuery) GetAllWithCustomMXID() []*Puppet {
 
 	query := fmt.Sprintf("SELECT %s FROM puppet WHERE custom_mxid<>''", puppetColumns)
 
-	rows, err := pq.db.Query(query)
+	rows, err := pq.db.Query(context.TODO(), query)
 	if err != nil || rows == nil {
 		return puppets
 	}

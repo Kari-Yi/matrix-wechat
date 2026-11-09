@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix/id"
 )
@@ -38,7 +39,7 @@ const (
 func (mq *MessageQuery) GetAll(chat PortalKey) []*Message {
 	messages := []*Message{}
 
-	rows, err := mq.db.Query(getAllMessagesQuery, chat.UID, chat.Receiver)
+	rows, err := mq.db.Query(context.TODO(), getAllMessagesQuery, chat.UID, chat.Receiver)
 	if err != nil || rows == nil {
 		return messages
 	}
@@ -50,7 +51,7 @@ func (mq *MessageQuery) GetAll(chat PortalKey) []*Message {
 }
 
 func (mq *MessageQuery) GetByMsgID(chat PortalKey, msgID string) *Message {
-	row := mq.db.QueryRow(getMessageByMsgIDQuery, chat.UID, chat.Receiver, msgID)
+	row := mq.db.QueryRow(context.TODO(), getMessageByMsgIDQuery, chat.UID, chat.Receiver, msgID)
 	if row == nil {
 		return nil
 	}
@@ -59,7 +60,7 @@ func (mq *MessageQuery) GetByMsgID(chat PortalKey, msgID string) *Message {
 }
 
 func (mq *MessageQuery) GetByMXID(mxid id.EventID) *Message {
-	row := mq.db.QueryRow(getMessageByMXIDQuery, mxid)
+	row := mq.db.QueryRow(context.TODO(), getMessageByMXIDQuery, mxid)
 	if row == nil {
 		return nil
 	}

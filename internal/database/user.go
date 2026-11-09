@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"sync"
 	"time"
@@ -53,7 +54,7 @@ func (u *User) Insert() {
 		u.MXID, u.UID.Uin, u.ManagementRoom, u.SpaceRoom,
 	}
 
-	_, err := u.db.Exec(query, args...)
+	_, err := u.db.Exec(context.TODO(), query, args...)
 	if err != nil {
 		u.log.Warn().Msgf("Failed to insert %s: %v", u.MXID, err)
 	}
@@ -68,7 +69,7 @@ func (u *User) Update() {
 	args := []interface{}{
 		u.UID.Uin, u.ManagementRoom, u.SpaceRoom, u.MXID,
 	}
-	_, err := u.db.Exec(query, args...)
+	_, err := u.db.Exec(context.TODO(), query, args...)
 	if err != nil {
 		u.log.Warn().Msgf("Failed to update %s: %v", u.MXID, err)
 	}

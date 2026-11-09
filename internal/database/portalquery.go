@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/duo/matrix-wechat/internal/types"
@@ -75,7 +76,7 @@ func (pq *PortalQuery) FindPrivateChatsNotInSpace(receiver types.UID) []PortalKe
 	`
 	args := []interface{}{receiver}
 
-	rows, err := pq.db.Query(query, args...)
+	rows, err := pq.db.Query(context.TODO(), query, args...)
 	if err != nil || rows == nil {
 		return keys
 	}
@@ -96,7 +97,7 @@ func (pq *PortalQuery) FindPrivateChatsNotInSpace(receiver types.UID) []PortalKe
 func (pq *PortalQuery) getAll(query string, args ...interface{}) []*Portal {
 	portals := []*Portal{}
 
-	rows, err := pq.db.Query(query, args...)
+	rows, err := pq.db.Query(context.TODO(), query, args...)
 	if err != nil || rows == nil {
 		return portals
 	}
@@ -110,7 +111,7 @@ func (pq *PortalQuery) getAll(query string, args ...interface{}) []*Portal {
 }
 
 func (pq *PortalQuery) get(query string, args ...interface{}) *Portal {
-	row := pq.db.QueryRow(query, args...)
+	row := pq.db.QueryRow(context.TODO(), query, args...)
 	if row == nil {
 		return nil
 	}

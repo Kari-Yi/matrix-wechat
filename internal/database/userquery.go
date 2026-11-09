@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -30,7 +31,7 @@ func (uq *UserQuery) GetAll() []*User {
 
 	query := fmt.Sprintf("SELECT %s FROM \"user\"", userColumns)
 
-	rows, err := uq.db.Query(query)
+	rows, err := uq.db.Query(context.TODO(), query)
 	if err != nil || rows == nil {
 		return users
 	}
@@ -47,7 +48,7 @@ func (uq *UserQuery) GetByMXID(userID id.UserID) *User {
 	query := fmt.Sprintf("SELECT %s FROM \"user\" WHERE mxid=$1", userColumns)
 	args := []interface{}{userID}
 
-	row := uq.db.QueryRow(query, args...)
+	row := uq.db.QueryRow(context.TODO(), query, args...)
 	if row == nil {
 		return nil
 	}
@@ -58,7 +59,7 @@ func (uq *UserQuery) GetByUin(uin string) *User {
 	query := fmt.Sprintf("SELECT %s FROM \"user\" WHERE uin=$1", userColumns)
 	args := []interface{}{uin}
 
-	row := uq.db.QueryRow(query, args...)
+	row := uq.db.QueryRow(context.TODO(), query, args...)
 	if row == nil {
 		return nil
 	}
