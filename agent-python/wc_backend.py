@@ -1,0 +1,829 @@
+"""WeChatFerry (wcferry) backend adapter.
+
+Maps between the bridge protocol (protocol.py) and the wcferry API.
+All API assumptions below were verified against the wcferry v39.5.2
+source (WeChat 3.9.12.51):
+
+- ``clients/python/wcferry/client.py`` (Wcf methods and signatures)
+- ``WeChatFerry/spy/message_handler.cpp`` (real message type numbers,
+  field semantics: ``thumb``/``extra`` are absolute paths, ``is_self``
+  flag, group sender handling, ``ts`` in seconds)
+
+Important differences to the old ComWeChatRobot hook:
+- ``download_attach`` returns only a status int; use the wrapper methods
+  ``download_image``/``download_video``/``get_audio_msg`` for media.
+- ``get_info_by_wxid`` is not implemented -> user info comes from the
+  contacts list.
+- ``send_text`` wants ``aters`` as a comma-separated string.
+- Revoke messages are type 10002 (0x2712); 10000 is generic system.
+- Files arrive as type 0x41000031, quotes as 0x31000031.
+- ``get_chatrooms`` does not exist -> groups are @chatroom contacts.
+"""
+
+from __future__ import annotations
+
+import html
+import functools
+import logging
+import os
+import queue
+import re
+import threading
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+import xml.etree.ElementTree as ET
+from typing import Any, Callable, Dict, List, Optional
+
+import protocol
+
+log = logging.getLogger("agent.wc")
+
+# WeChat message types (wcferry v39.5.2 / WeChat 3.9.12.51, from
+# WeChatFerry/spy/message_handler.cpp GetMsgTypes)
+WX_TEXT = 1
+WX_IMAGE = 3
+WX_VOICE = 34              # 0x22
+WX_FRIEND_CONFIRM = 37     # 0x25 (ignore)
+WX_CARD = 42               # 0x2A
+WX_VIDEO = 43              # 0x2B
+WX_EMOJI = 47              # 0x2F
+WX_LOCATION = 48           # 0x30
+WX_APP = 49                # 0x31 (legacy: file/transfer/link)
+WX_VOIP = 50               # 0x32 (ignore)
+WX_WXINIT = 51             # 0x33 "微信初始化" (ignore)
+WX_MINIVIDEO = 62          # 0x3E 小视频 -> handle like video
+WX_REDPACKET = 66          # 0x42 微信红包 (ignore for now)
+WX_SYS_NOTICE = 9999       # 0x270F SYSNOTICE
+WX_SYSTEM = 10000          # 0x2710 red packet / system message
+WX_REVOKE = 10002          # 0x2712 revoke (3.9.x has its own type)
+
+# 3.9.x "app" messages encoded with category bits in the type
+WX_APP_LINK = 0x1000031            # link
+WX_APP_REDPACKET = 0x1A000031      # red packet
+WX_APP_VIDEO_CHANNEL = 0x2D000031  # channels video
+WX_APP_VIDEO_CARD = 0x2E000031     # channels card
+WX_APP_QUOTE = 0x31000031          # quote/reply
+WX_APP_PAT = 0x37000031            # pat-a-member
+WX_APP_MUSIC = 0x3E000031          # music link
+WX_APP_FILE = 0x41000031           # file
+
+# Messages whose parsing may block on a download -> run in the media worker.
+_MEDIA_TYPES = {WX_IMAGE, WX_VIDEO, WX_MINIVIDEO, WX_VOICE, WX_EMOJI, WX_APP_FILE}
+
+_AT_LIST_RE = re.compile(r"<atuserlist>(.*?)</atuserlist>")
+_MSGID_RE = re.compile(r"<msgid>(.*?)</msgid>")
+_TITLE_RE = re.compile(r"<title>(.*?)</title>", re.S)
+_LABEL_RE = re.compile(r'label="([^"]*)"')
+_DESC_RE = re.compile(r'poiname="([^"]*)"|des="([^"]*)"', re.S)
+_REFERMSG_RE = re.compile(r"<refermsg>.*?<content>(.*?)</content>.*?</refermsg>", re.S)
+
+CONTACTS_CACHE_TTL = 60.0
+
+
+def _xml_child_text(xml: str, tag: str) -> str:
+    # Leading whitespace before an XML declaration is invalid for expat, and
+    # _xml_source may prepend a newline when only one of the two fields is set.
+    try:
+        root = ET.fromstring(xml.strip())
+    except ET.ParseError:
+        return ""
+    el = root.find(f".//{tag}")
+    if el is None or el.text is None:
+        return ""
+    return el.text
+
+
+# WeChat 3.9.x .dat media is XOR-obfuscated; the hook's decrypt hangs here.
+_XOR_MAGIC = [
+    (b"\xff\xd8\xff", "jpg"),
+    (b"\x89PNG\r\n\x1a\n", "png"),
+    (b"GIF8", "gif"),
+    (b"BM", "bmp"),
+    (b"#!SILK_V3", "silk"),
+    (b"\x02#!SILK_V3", "silk"),
+]
+
+
+_EMOJI_CDN_RE = re.compile(r'<emoji[^>]*\bcdnurl="([^"]+)"', re.S)
+
+
+def _http_get(url: str, timeout: int = 15) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def _xor_decrypt(path: str, out_dir: str, tag: str) -> str:
+    """Decode a WeChat .dat file (single-byte XOR) into a real image file.
+
+    Returns the path of the decoded file, or "" if the magic bytes never match
+    a known image format (then the caller may still try the hook).
+    """
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return ""
+    if len(data) < 8:
+        return ""
+    key = None
+    ext = ""
+    for k in range(256):
+        head = bytes(b ^ k for b in data[:8])
+        for magic, candidate_ext in _XOR_MAGIC:
+            if head.startswith(magic):
+                key, ext = k, candidate_ext
+                break
+        if key is None and head[4:8] == b"ftyp":
+            key, ext = k, "mp4"
+        if key is not None:
+            break
+    if key is None:
+        return ""
+    out = os.path.join(out_dir, f"{tag}.{ext}")
+    with open(out, "wb") as f:
+        f.write(bytes(b ^ key for b in data))
+    return out
+
+
+
+def _xml_refermsg(xml: str) -> tuple[str, str]:
+    """Extract (quoted text, quoted sender display name) from a quote xml."""
+    refer = ""
+    sender = ""
+    m = re.search(r"<refermsg>(.*?)</refermsg>", xml, re.S)
+    if m:
+        cm = re.search(r"<content>(.*?)</content>", m.group(1), re.S)
+        if cm:
+            refer = cm.group(1)
+        dm = re.search(r"<displayname>(.*?)</displayname>", m.group(1), re.S)
+        if dm:
+            sender = dm.group(1)
+    return refer, sender
+
+
+class WcBackend:
+    """Thin wrapper around wcferry with the agent's needs."""
+
+    def __init__(self, workdir: str, on_message: Callable[[protocol.Event], None], self_wxid: str = ""):
+        self.workdir = workdir
+        self.on_message = on_message
+        self._wcf = None
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._history_lock = threading.Lock()
+        # Media downloads (which can block for tens of seconds) run here so the
+        # pump keeps delivering text messages.
+        self._media_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="media")
+        self._history: Dict[str, float] = {}
+        self._self: str = ""
+        self._configured_self = self_wxid
+        self._contacts: List[Dict[str, Any]] = []
+        self._contacts_at: float = 0.0
+
+    # --- lifecycle ---------------------------------------------------------
+
+    @staticmethod
+    def _hook_running() -> bool:
+        """True if the wcferry spy already listens inside WeChat (port 10086)."""
+        import socket  # noqa: PLC0415
+        try:
+            with socket.create_connection(("127.0.0.1", 10086), timeout=1.0):
+                return True
+        except OSError:
+            return False
+
+    @property
+    def wcf(self):
+        if self._wcf is None:
+            from wcferry import Wcf  # noqa: PLC0415
+            # One injection per WeChat session: attach if a spy already runs.
+            if self._hook_running():
+                log.info("attaching to running wcferry hook on 127.0.0.1:10086")
+                self._wcf = Wcf(host="127.0.0.1", port=10086, block=False)
+            else:
+                log.info("injecting wcferry into WeChat")
+                # block=False: do not wait for the WeChat login here.
+                self._wcf = Wcf(debug=False, block=False)
+            # Pair1 uses one shared request/reply stream across the pump,
+            # bridge handlers and media workers. Keep each exchange atomic.
+            send_request = self._wcf._send_request
+            request_lock = threading.RLock()
+
+            @functools.wraps(send_request)
+            def locked_request(*args, **kwargs):
+                with request_lock:
+                    return send_request(*args, **kwargs)
+
+            self._wcf._send_request = locked_request
+        return self._wcf
+
+    def start(self) -> None:
+        """Initialize wcferry and start the message pump."""
+        os.makedirs(self.workdir, exist_ok=True)
+        self.wcf.enable_receiving_msg()
+        self._refresh_self()
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._pump, name="wcf-pump", daemon=True)
+        self._thread.start()
+        log.info("wcferry backend started (self=%s)", self._self)
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+        self._media_executor.shutdown(wait=False)
+
+    def _pump(self) -> None:
+        while not self._stop.is_set():
+            if not self._self:
+                self._refresh_self()
+                if not self._self:
+                    # Leave messages in WCF's queue until login identifies
+                    # the receiver used by the bridge's private portal key.
+                    self._stop.wait(1)
+                    continue
+            try:
+                msg = self.wcf.get_msg(block=False)
+            except queue.Empty:
+                time.sleep(0.2)
+                continue
+            except Exception:  # pragma: no cover
+                time.sleep(1)
+                continue
+            if msg is None:
+                continue
+            if int(getattr(msg, "type", 0)) in _MEDIA_TYPES:
+                self._media_executor.submit(self._convert_and_push, msg)
+            else:
+                self._convert_and_push(msg)
+
+    def _convert_and_push(self, msg: Any) -> None:
+        try:
+            event = self._convert(msg)
+        except Exception:
+            log.exception("failed to convert wx msg id=%s type=%s", getattr(msg, "id", "?"), getattr(msg, "type", "?"))
+            return
+        if event is not None:
+            self.on_message(event)
+
+    def _refresh_self(self) -> None:
+        try:
+            wxid = self.wcf.get_self_wxid()
+            if not wxid:
+                wxid = (self.wcf.get_user_info() or {}).get("wxid", "")
+            if not wxid and self._configured_self and self.wcf.is_login():
+                wxid = self._configured_self
+            if wxid:
+                self._self = wxid
+        except Exception:
+            pass
+
+    # --- read --------------------------------------------------------------
+
+    def is_login(self) -> bool:
+        try:
+            return bool(self.wcf.is_login())
+        except Exception:
+            return False
+
+    def get_self(self) -> Optional[protocol.UserInfo]:
+        self._refresh_self()
+        try:
+            info = self.wcf.get_user_info()
+        except Exception:
+            return None
+        info = info or {}
+        self._self = info.get("wxid", "") or self._self
+        if not self._self:
+            return None
+        return protocol.UserInfo(
+            id=self._self,
+            name=info.get("name") or "",
+            remark=info.get("remark") or "")
+
+    def _get_contacts(self) -> List[Dict[str, Any]]:
+        now = time.time()
+        if self._contacts and now - self._contacts_at < CONTACTS_CACHE_TTL:
+            return self._contacts
+        try:
+            self._contacts = list(self.wcf.get_contacts())
+        except Exception:
+            return self._contacts
+        self._contacts_at = now
+        return self._contacts
+
+    def get_user_info(self, wxid: str) -> Optional[protocol.UserInfo]:
+        # get_info_by_wxid is not implemented in wcferry -> search contacts.
+        for c in self._get_contacts():
+            if c.get("wxid") == wxid:
+                return protocol.UserInfo(
+                    id=wxid, name=c.get("name") or "",
+                    remark=c.get("remark") or "")
+        return None
+
+    def get_friend_list(self) -> List[protocol.UserInfo]:
+        get_friends = getattr(self.wcf, "get_friends", None)
+        if callable(get_friends):
+            try:
+                contacts = get_friends()
+            except Exception:
+                contacts = self._get_contacts()
+        else:
+            contacts = self._get_contacts()
+        out: List[protocol.UserInfo] = []
+        for c in contacts:
+            wxid = c.get("wxid", "")
+            if not wxid or wxid.endswith("@chatroom") or wxid.startswith("gh_"):
+                continue
+            out.append(protocol.UserInfo(
+                id=wxid, name=c.get("name") or "",
+                remark=c.get("remark") or ""))
+        return out
+
+    def get_group_list(self) -> List[protocol.GroupInfo]:
+        # wcferry has no get_chatrooms -> groups are @chatroom contacts.
+        out: List[protocol.GroupInfo] = []
+        for c in self._get_contacts():
+            wxid = c.get("wxid", "")
+            if not wxid or not wxid.endswith("@chatroom"):
+                continue
+            out.append(protocol.GroupInfo(id=wxid, name=c.get("name") or ""))
+        return out
+
+    def get_group_info(self, wxid: str) -> Optional[protocol.GroupInfo]:
+        rooms = self.get_group_list()
+        for r in rooms:
+            if r.id == wxid:
+                r.members = list(self.wcf.get_chatroom_members(wxid).keys())
+                return r
+        return protocol.GroupInfo(id=wxid, members=list(self.wcf.get_chatroom_members(wxid).keys()))
+
+    def get_group_members(self, wxid: str) -> List[str]:
+        return list(self.wcf.get_chatroom_members(wxid).keys())
+
+    def get_group_member_nickname(self, group: str, wxid: str) -> str:
+        members = self.wcf.get_chatroom_members(group)
+        return members.get(wxid, "")
+
+    # --- send --------------------------------------------------------------
+
+    def send_event(self, event: protocol.Event) -> None:
+        target = event.chat.id
+        log.info("sending event type=%s chat=%s", protocol.EVENT_NAMES.get(event.type, event.type), target)
+        if event.type == protocol.EVENT_TEXT:
+            # wcferry wants aters as a comma-separated string (or notify@all).
+            aters = ",".join(event.mentions) if event.mentions else ""
+            status = self.wcf.send_text(event.content, target, aters)
+            if status != 0:
+                raise RuntimeError(f"wcferry send_text failed (status {status})")
+        elif event.type == protocol.EVENT_PHOTO:
+            path = self._save_blob(event.data[0], "img")
+            self.wcf.send_image(path, target)
+        elif event.type == protocol.EVENT_STICKER:
+            path = self._save_blob(event.data, "emoji")
+            self.wcf.send_emotion(path, target)
+        elif event.type in (protocol.EVENT_VIDEO, protocol.EVENT_FILE):
+            path = self._save_blob(event.data, "file")
+            self.wcf.send_file(path, target)
+        else:
+            raise ValueError(f"cannot send event type {protocol.EVENT_NAMES.get(event.type, event.type)}")
+
+    def _save_blob(self, blob: protocol.BlobData, subdir: str) -> str:
+        os.makedirs(os.path.join(self.workdir, subdir), exist_ok=True)
+        name = blob.name or f"{int(time.time() * 1000)}.bin"
+        path = os.path.join(self.workdir, subdir, os.path.basename(name))
+        with open(path, "wb") as f:
+            f.write(blob.binary)
+        return path
+
+    # --- conversion --------------------------------------------------------
+
+    @staticmethod
+    def _msg_self(msg: Any) -> bool:
+        from_self = getattr(msg, "from_self", None)
+        if callable(from_self):
+            try:
+                return bool(from_self())
+            except Exception:
+                pass
+        return False
+
+    def _read_blob(self, path: str, name: str = "") -> Optional[protocol.BlobData]:
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError as e:
+            log.warning("blob: cannot read %r: %s", path, e)
+            return None
+        if not data:
+            log.warning("blob: %r is empty", path)
+            return None
+        return protocol.BlobData(binary=data, name=name or os.path.basename(path), mime="")
+
+    def _download_status(self, msg: Any) -> bool:
+        """Run download_attach (status int only) and return success."""
+        msgid = int(getattr(msg, "id", 0) or 0)
+        thumb = getattr(msg, "thumb", "") or ""
+        extra = getattr(msg, "extra", "") or ""
+        started = time.time()
+        try:
+            status = self.wcf.download_attach(msgid, thumb, extra)
+        except Exception:
+            log.exception("download_attach failed for msg %s", msgid)
+            return False
+        log.info("media: download_attach id=%s thumb=%r extra=%r -> status=%s in %.1fs, extra_exists=%s",
+                 msgid, thumb, extra, status, time.time() - started,
+                 os.path.isfile(extra) if extra else False)
+        return status == 0
+
+    # -- media fetch helpers (seams for tests) ------------------------------
+
+    def _download_to(self, msg: Any, target: str, wait: float = 10.0) -> bool:
+        """Ask the hook to download an attachment to `target` and wait for it."""
+        msgid = int(getattr(msg, "id", 0) or 0)
+        try:
+            status = self.wcf.download_attach(msgid, getattr(msg, "thumb", "") or "", target)
+        except Exception:
+            log.exception("download_attach(target) failed for msg %s", msgid)
+            return False
+        deadline = time.time() + wait
+        while time.time() < deadline and not os.path.isfile(target):
+            time.sleep(0.3)
+        ok = os.path.isfile(target)
+        log.info("media: download_attach(target=%r) id=%s status=%s exists=%s", target, msgid, status, ok)
+        return ok
+
+    def _fetch_image(self, msg: Any) -> str:
+        msgid = int(getattr(msg, "id", 0) or 0)
+        extra = getattr(msg, "extra", "") or ""
+        thumb = getattr(msg, "thumb", "") or ""
+        log.info("media: image id=%s extra=%r extra_exists=%s thumb=%r thumb_exists=%s",
+                 msgid, extra, os.path.isfile(extra) if extra else False,
+                 thumb, os.path.isfile(thumb) if thumb else False)
+        try:
+            if extra and not os.path.isfile(extra):
+                # download_attach is async: wait for the file before decoding.
+                self._download_status(msg)
+                deadline = time.time() + 15
+                while time.time() < deadline and not os.path.isfile(extra):
+                    time.sleep(0.5)
+                log.info("media: image id=%s extra arrived=%s after grace period",
+                         msgid, os.path.isfile(extra))
+            # WeChat 3.9.x .dat files are single-byte XOR encoded; decode them
+            # locally because FUNC_DECRYPT_IMAGE hangs on this hook build.
+            if extra and os.path.isfile(extra):
+                started = time.time()
+                local = _xor_decrypt(extra, self.workdir, f"img_{msgid}")
+                log.info("media: xor-decrypt id=%s -> %r in %.2fs", msgid, local, time.time() - started)
+                if local:
+                    return local
+            if extra and os.path.isfile(extra):
+                # Unknown container: last resort, ask the hook (it may time out).
+                started = time.time()
+                try:
+                    path = self.wcf.decrypt_image(extra, self.workdir)
+                except Exception:
+                    log.exception("media: decrypt_image failed for msg %s", msgid)
+                    path = ""
+                log.info("media: decrypt_image(extra) id=%s -> %r in %.1fs", msgid, path, time.time() - started)
+                if path and os.path.isfile(path):
+                    return path
+            if thumb and os.path.isfile(thumb):
+                local = _xor_decrypt(thumb, self.workdir, f"thumb_{msgid}")
+                log.info("media: xor-decrypt(thumb) id=%s -> %r", msgid, local)
+                if local:
+                    return local
+            return ""
+        except Exception:
+            log.exception("image fetch failed for msg %s", msgid)
+            return ""
+
+    def _fetch_video(self, msg: Any) -> str:
+        msgid = int(getattr(msg, "id", 0) or 0)
+        extra = getattr(msg, "extra", "") or ""
+        if extra and not os.path.isfile(extra):
+            self._download_status(msg)
+            deadline = time.time() + 20
+            while time.time() < deadline and not os.path.isfile(extra):
+                time.sleep(0.5)
+        if extra and os.path.isfile(extra):
+            local = _xor_decrypt(extra, self.workdir, f"video_{msgid}")
+            log.info("media: xor-decrypt(video) id=%s -> %r", msgid, local)
+            if local:
+                return local
+        started = time.time()
+        path = self.wcf.download_video(msgid, getattr(msg, "thumb", "") or "", self.workdir, timeout=30)
+        log.info("media: download_video id=%s -> %r in %.1fs", msgid, path, time.time() - started)
+        return path
+
+    def _fetch_voice(self, msg: Any) -> str:
+        msgid = int(getattr(msg, "id", 0) or 0)
+        extra = getattr(msg, "extra", "") or ""
+        # First try to make the hook write the (silk) file to a path we control.
+        target = os.path.join(self.workdir, f"voice_{msgid}.dat")
+        if self._download_to(msg, target) or (extra and os.path.isfile(extra)):
+            src = target if os.path.isfile(target) else extra
+            decoded = _xor_decrypt(src, self.workdir, f"voice_{msgid}")
+            log.info("media: voice file %r decoded -> %r", src, decoded)
+            if decoded:
+                return decoded
+        # Fall back to the hook transcoder (hangs on some builds).
+        started = time.time()
+        path = self.wcf.get_audio_msg(msgid, self.workdir, timeout=10)
+        log.info("media: get_audio_msg id=%s -> %r in %.1fs", msgid, path, time.time() - started)
+        return path
+
+    def _fetch_emotion(self, msg: Any) -> str:
+        msgid = int(getattr(msg, "id", 0) or 0)
+        extra = getattr(msg, "extra", "") or ""
+        log.info("media: emotion id=%s extra=%r extra_exists=%s",
+                 msgid, extra, os.path.isfile(extra) if extra else False)
+        if not extra or not os.path.isfile(extra):
+            target = os.path.join(self.workdir, f"sticker_{msgid}.dat")
+            if self._download_to(msg, target) or (extra and os.path.isfile(extra)):
+                extra = target if os.path.isfile(target) else extra
+        if extra and os.path.isfile(extra):
+            local = _xor_decrypt(extra, self.workdir, f"sticker_{msgid}")
+            log.info("media: xor-decrypt(sticker) id=%s -> %r", msgid, local)
+            if local:
+                return local
+        # Stickers carry a cdnurl in their XML; the hook cannot download them.
+        m = _EMOJI_CDN_RE.search(self._xml_source(msg))
+        if m:
+            url = html.unescape(m.group(1))
+            log.info("media: sticker cdnurl id=%s url=%s", msgid, url[:140])
+            try:
+                data = _http_get(url)
+            except Exception as e:
+                log.warning("media: sticker download failed for id=%s: %s", msgid, e)
+                data = b""
+            if data:
+                raw = os.path.join(self.workdir, f"sticker_{msgid}.raw")
+                with open(raw, "wb") as f:
+                    f.write(data)
+                log.info("media: sticker cdn bytes=%d head=%r", len(data), data[:8])
+                local = _xor_decrypt(raw, self.workdir, f"sticker_{msgid}")
+                log.info("media: xor-decrypt(sticker-cdn) id=%s -> %r", msgid, local)
+                if local:
+                    return local
+        return ""
+
+    def _fetch_file(self, msg: Any) -> str:
+        # Files are usually on disk already; wait briefly if not.
+        extra = getattr(msg, "extra", "") or ""
+        log.info("media: file id=%s extra=%r exists=%s",
+                 getattr(msg, "id", "?"), extra, os.path.isfile(extra) if extra else False)
+        if extra and os.path.isfile(extra):
+            return extra
+        self._download_status(msg)
+        for _ in range(6):
+            if extra and os.path.isfile(extra):
+                return extra
+            time.sleep(0.5)
+        log.info("media: file id=%s still missing after grace period", getattr(msg, "id", "?"))
+        return extra if extra and os.path.isfile(extra) else ""
+
+    # -- message conversion -------------------------------------------------
+
+    def _convert(self, msg: Any) -> Optional[protocol.Event]:
+        if not self._self:
+            self._refresh_self()
+            if not self._self:
+                log.warning("deferring message conversion until own WeChat ID is available")
+                return None
+        mtype = int(getattr(msg, "type", 0))
+        sender = getattr(msg, "sender", "") or ""
+        roomid = getattr(msg, "roomid", "") or ""
+        content = getattr(msg, "content", "") or ""
+        msgid = str(getattr(msg, "id", "") or "")
+        ts = int(getattr(msg, "ts", 0) or 0) * 1000
+        from_group = getattr(msg, "from_group", None)
+        if callable(from_group):
+            try:
+                is_group = bool(from_group())
+            except Exception:
+                is_group = False
+        else:
+            is_group = roomid.endswith("@chatroom")
+
+        # Dedupe: repeated deliveries of the same message id (WeChat resends
+        # a message on every client restart). Keep a sliding window.
+        if msgid:
+            now = time.time()
+            with self._history_lock:
+                if msgid in self._history and now - self._history[msgid] < 300:
+                    return None
+                self._history[msgid] = now
+                if len(self._history) > 20000:
+                    for k in list(self._history)[:5000]:
+                        self._history.pop(k, None)
+
+        # Drop own messages: no IsSendByPhone flag exists, echoes would duplicate.
+        if self._msg_self(msg):
+            return None
+
+        if not self._self:
+            self._refresh_self()
+
+        log.debug("wx msg id=%s type=%s sender=%s roomid=%s is_self=%s thumb=%r extra=%r xml=%r content=%r",
+                  msgid, mtype, sender, roomid, self._msg_self(msg),
+                  getattr(msg, "thumb", ""), getattr(msg, "extra", ""),
+                  (getattr(msg, "xml", "") or "")[:40], content[:60])
+        chat_id = roomid if is_group else self._self
+        event = protocol.Event(
+            id=msgid or str(int(time.time() * 1000)),
+            timestamp=ts,
+            from_user=protocol.User(id=sender),
+            chat=protocol.Chat(id=chat_id, type=protocol.CHAT_GROUP if is_group else protocol.CHAT_PRIVATE),
+            type=protocol.EVENT_TEXT,
+            content=content)
+
+        if mtype == WX_TEXT:
+            if is_group:
+                event.mentions = self._parse_at_users(getattr(msg, "xml", "") or "")
+        elif mtype == WX_IMAGE:
+            path = self._fetch_image(msg)
+            blob = self._read_blob(path, f"image_{msgid}") if path else None
+            if blob is None:
+                event.content = "[图片下载失败]"
+            else:
+                event.type = protocol.EVENT_PHOTO
+                event.data = [blob]
+        elif mtype == WX_VOICE:
+            path = self._fetch_voice(msg)
+            blob = self._read_blob(path, f"voice_{msgid}") if path else None
+            if blob is None:
+                event.content = "[语音下载失败]"
+            else:
+                blob.mime = "audio/silk" if path.endswith(".silk") else "audio/mpeg"
+                event.type = protocol.EVENT_AUDIO
+                event.data = blob
+        elif mtype in (WX_VIDEO, WX_MINIVIDEO):
+            path = self._fetch_video(msg)
+            blob = self._read_blob(path, f"video_{msgid}") if path else None
+            if blob is None:
+                event.content = "[视频下载失败]"
+            else:
+                event.type = protocol.EVENT_VIDEO
+                event.data = blob
+        elif mtype == WX_EMOJI:
+            path = self._fetch_emotion(msg)
+            blob = self._read_blob(path, f"sticker_{msgid}") if path else None
+            if blob is None:
+                event.content = "[表情下载失败]"
+            else:
+                event.type = protocol.EVENT_STICKER
+                event.data = blob
+        elif mtype == WX_CARD:
+            event.type = protocol.EVENT_APP
+            event.data = protocol.AppData(title="[名片]", raw=content)
+        elif mtype == WX_LOCATION:
+            loc = self._parse_location(self._xml_source(msg))
+            if loc is None:
+                event.content = "[位置解析失败]"
+            else:
+                event.type = protocol.EVENT_LOCATION
+                event.data = loc
+        elif mtype == WX_APP_FILE:
+            path = self._fetch_file(msg)
+            blob = self._read_blob(path, os.path.splitext(os.path.basename(path))[0]) if path else None
+            if blob is None:
+                event.content = "[文件下载失败]"
+            else:
+                event.type = protocol.EVENT_FILE
+                event.data = blob
+        elif mtype == WX_APP_QUOTE:
+            self._convert_quote(event, msg)
+        elif mtype == WX_APP_LINK:
+            title = _xml_child_text(self._xml_source(msg), "title")
+            event.type = protocol.EVENT_APP
+            event.data = protocol.AppData(title=title or "[链接]", raw=content)
+        elif mtype == WX_APP:
+            self._convert_app(event, msg)
+        elif mtype == WX_REVOKE:
+            self._convert_revoke(event, msg, msgid)
+        elif mtype == WX_SYSTEM:
+            if "revokemsg" in self._xml_source(msg):
+                self._convert_revoke(event, msg, msgid)
+            else:
+                event.type = protocol.EVENT_SYSTEM
+                event.content = "[系统消息]"
+        elif mtype == WX_SYS_NOTICE:
+            event.type = protocol.EVENT_SYSTEM
+            event.content = "[系统消息]"
+        elif mtype in (WX_VOIP, WX_WXINIT, WX_FRIEND_CONFIRM, WX_REDPACKET,
+                       WX_APP_REDPACKET, WX_APP_PAT, WX_APP_VIDEO_CHANNEL,
+                       WX_APP_VIDEO_CARD, WX_APP_MUSIC):
+            return None
+        else:
+            return None
+
+        if event.content == "" and event.data is None and event.type == protocol.EVENT_TEXT:
+            return None
+        return event
+
+    @staticmethod
+    def _xml_source(msg: Any) -> str:
+        # xml and content may be different documents; prefer the parsable one.
+        xml_attr = getattr(msg, "xml", "") or ""
+        content = getattr(msg, "content", "") or ""
+        if xml_attr == content or not xml_attr:
+            return content
+        if not content:
+            return xml_attr
+        for candidate in (content, xml_attr):
+            try:
+                ET.fromstring(candidate.strip())
+                return candidate
+            except ET.ParseError:
+                continue
+        return content + "\n" + xml_attr
+
+    def _convert_app(self, event: protocol.Event, msg: Any) -> None:
+        xml = self._xml_source(msg)
+        app_type = ""
+        # Older clients put the type into the attribute, newer ones into a
+        # <type> child element of <appmsg>.
+        m = re.search(r'<appmsg[^>]*\btype="(\d+)"', xml)
+        if m:
+            app_type = m.group(1)
+        else:
+            inner = re.search(r'<appmsg[^>]*>(.*?)</appmsg>', xml, re.S)
+            if inner:
+                t = re.search(r'<type>(\d+)</type>', inner.group(1))
+                if t:
+                    app_type = t.group(1)
+        if app_type == "6":  # file (legacy)
+            path = self._fetch_file(msg)
+            blob = self._read_blob(path, os.path.splitext(os.path.basename(path))[0]) if path else None
+            if blob is None:
+                event.content = "[文件下载失败]"
+            else:
+                event.type = protocol.EVENT_FILE
+                event.data = blob
+        elif app_type == "57":  # reply/quote (legacy)
+            self._convert_quote(event, msg)
+        elif app_type == "87":  # group notice
+            event.type = protocol.EVENT_NOTICE
+            event.content = _xml_child_text(xml, "title")
+        elif app_type == "2001":  # red packet etc.
+            event.type = protocol.EVENT_APP
+            event.data = protocol.AppData(title="[红包]", raw=xml)
+        else:
+            title = _xml_child_text(xml, "title")
+            event.type = protocol.EVENT_APP
+            event.data = protocol.AppData(title=title or "[链接]", raw=xml)
+
+    def _convert_quote(self, event: protocol.Event, msg: Any) -> None:
+        xml = self._xml_source(msg)
+        own_text = getattr(msg, "content", "") or ""
+        if not own_text.strip() or own_text.strip().startswith("<"):
+            # Content is the appmsg xml itself -> the reply text is the title.
+            title = _xml_child_text(xml, "title")
+            if title:
+                own_text = title
+        refer, sender = _xml_refermsg(xml)
+        event.content = own_text
+        if refer:
+            event.reply = protocol.ReplyInfo(
+                id="", ts=event.timestamp, sender=sender, content=refer)
+
+    def _convert_revoke(self, event: protocol.Event, msg: Any, msgid: str) -> None:
+        xml = self._xml_source(msg)
+        original_id = ""
+        m = _MSGID_RE.search(xml)
+        if m:
+            original_id = m.group(1)
+        event.type = protocol.EVENT_REVOKE
+        # Revoke: carry the original msgid as event id (bridge redaction lookup).
+        event.id = original_id or str(int(time.time() * 1000))
+        if original_id:
+            event.reply = protocol.ReplyInfo(
+                id=original_id, ts=event.timestamp, sender=event.chat.id, content="")
+        event.content = "撤回了一条消息"
+
+    def _parse_at_users(self, xml: str) -> List[str]:
+        m = _AT_LIST_RE.search(xml)
+        if not m:
+            return []
+        return [u for u in m.group(1).split(",") if u]
+
+    def _parse_location(self, xml: str) -> Optional[protocol.LocationData]:
+        m = re.search(r"<location[^>]*\bx=\"([^\"]+)\"[^>]*\by=\"([^\"]+)\"", xml)
+        if not m:
+            m = re.search(r"<location[^>]*\by=\"([^\"]+)\"[^>]*\bx=\"([^\"]+)\"", xml)
+            if m:
+                lat, lng = m.group(1), m.group(2)
+            else:
+                return None
+        else:
+            lng, lat = m.group(1), m.group(2)
+        try:
+            lng_f, lat_f = float(lng), float(lat)
+        except ValueError:
+            return None
+        label = _LABEL_RE.search(xml)
+        return protocol.LocationData(longitude=lng_f, latitude=lat_f,
+                                     name=label.group(1) if label else "")
