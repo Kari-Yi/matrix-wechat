@@ -67,6 +67,15 @@ class TestProtocol(unittest.TestCase):
         parsed = protocol.Message.from_dict(wire)
         self.assertIsInstance(parsed.data.error, protocol.ErrorResponse)
 
+    def test_login_qr_response_base64_roundtrip(self):
+        png = b"\x89PNG\r\n\x1a\nqr"
+        resp = protocol.Response(type=protocol.REQ_LOGIN_QR, data=png)
+        msg = protocol.Message(id=4, mxid="@u:h", type=protocol.MSG_RESPONSE, data=resp)
+        wire = json.loads(msg.to_json())
+        self.assertEqual(base64.b64decode(wire["data"]["data"]), png)
+        parsed = protocol.Message.from_dict(wire)
+        self.assertEqual(parsed.data.data, png)
+
     def test_request_params_passthrough(self):
         msg = protocol.Message(id=2, mxid="@u:h", type=protocol.MSG_REQUEST, data=protocol.Request(
             type=protocol.REQ_GET_GROUP_MEMBER_NICKNAME, data=["room@chatroom", "wxid_x"]))

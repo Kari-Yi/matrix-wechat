@@ -2,6 +2,7 @@ package internal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -39,6 +40,7 @@ func (br *WechatBridge) RegisterCommands() {
 		cmdList,
 		cmdSearch,
 		cmdSync,
+		cmdOpen,
 	)
 }
 
@@ -101,8 +103,24 @@ func fnLogin(ce *WrappedCommandEvent) {
 		return
 	}
 
-	qrCode := ce.User.LoginWtihQRCode()
+	qrCode, err := ce.User.LoginWtihQRCode()
+	if err != nil {
+		var responseError *wechat.ErrorResponse
+		if errors.As(err, &responseError) && responseError.Code == "LOGIN_CONFIRMATION_REQUIRED" {
+			ce.Reply(responseError.Message)
+		} else {
+			ce.Reply("Failed to start WeChat login: %v", err)
+		}
+		return
+	}
 	if len(qrCode) == 0 {
+		// A remembered WeChat account may only require the local confirmation
+		// button. The agent clicks it and returns an empty image after login.
+		if ce.User.IsLoggedIn() {
+			ce.User.MarkLogin()
+			ce.Reply("Login successful.")
+			return
+		}
 		ce.Reply("Get QR code timed out. Please restart the login.")
 		return
 	}
@@ -448,6 +466,87 @@ func fnSearch(ce *WrappedCommandEvent) {
 	}
 
 	ce.Reply(strings.Join(result, "\n\n"))
+}
+
+var cmdOpen = &commands.FullHandler{
+	Func:    wrapCommand(fnOpen),
+	Name:    "open",
+	Aliases: []string{"pm"},
+	Help: commands.HelpMeta{
+		Section:     HelpSectionCreatingPortals,
+		Description: "Open a chat with a WeChat contact or group. Use the ID shown by `list` or `search`.",
+		Args:        "<_wxid or group ID_>",
+	},
+	RequiresLogin: true,
+}
+
+func isGroupID(wechatID string) bool {
+	return strings.HasSuffix(wechatID, "@chatroom")
+}
+
+func fnOpen(ce *WrappedCommandEvent) {
+	if len(ce.Args) != 1 {
+		ce.Reply("**Usage:** `open <wxid or group ID>` (IDs are shown by `list contacts`, `list groups` or `search`)")
+		return
+	}
+	wechatID := strings.Trim(strings.TrimSpace(ce.Args[0]), "`")
+	if wechatID == "" {
+		ce.Reply("**Usage:** `open <wxid or group ID>`")
+		return
+	}
+
+	var portal *Portal
+	if isGroupID(wechatID) {
+		var group *wechat.GroupInfo
+		for _, g := range ce.User.Client.GetGroupList() {
+			if g.ID == wechatID {
+				group = g
+				break
+			}
+		}
+		if group == nil {
+			ce.Reply("Group `%s` not found. Use `list groups` or `search` to find the ID.", wechatID)
+			return
+		}
+		portal = ce.User.GetPortalByUID(types.NewGroupUID(wechatID))
+		if len(portal.MXID) > 0 && portal.ensureUserInvited(ce.User) {
+			ce.Reply("You already have a room for %s: [%[2]s](https://matrix.to/#/%[2]s)", group.Name, portal.MXID)
+			return
+		}
+		portal.MXID = ""
+		if err := portal.CreateMatrixRoom(ce.User, nil, false); err != nil {
+			ce.Reply("Failed to create room for %s: %v", group.Name, err)
+			return
+		}
+		ce.Reply("Created room for %s: [%[2]s](https://matrix.to/#/%[2]s)", group.Name, portal.MXID)
+		return
+	}
+
+	found := false
+	for _, c := range ce.User.Client.GetFriendList() {
+		if c.ID == wechatID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		ce.Reply("Contact `%s` not found. Use `list contacts` or `search` to find the ID.", wechatID)
+		return
+	}
+	portal, puppet, created, err := ce.User.StartPM(types.NewUserUID(wechatID), "open command")
+	if err != nil {
+		ce.Reply("Failed to create chat with %s: %v", wechatID, err)
+		return
+	}
+	name := puppet.Displayname
+	if name == "" {
+		name = wechatID
+	}
+	if created {
+		ce.Reply("Created chat with %s: [%[2]s](https://matrix.to/#/%[2]s)", name, portal.MXID)
+	} else {
+		ce.Reply("You already have a chat with %s: [%[2]s](https://matrix.to/#/%[2]s)", name, portal.MXID)
+	}
 }
 
 var cmdSync = &commands.FullHandler{

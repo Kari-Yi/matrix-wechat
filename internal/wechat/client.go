@@ -44,14 +44,14 @@ func (wc *WechatClient) Disconnect() error {
 	return err
 }
 
-func (wc *WechatClient) LoginWithQRCode() []byte {
+func (wc *WechatClient) LoginWithQRCode() ([]byte, error) {
 	if data, err := wc.requestFunc(wc, &Request{
 		Type: ReqLoginQR,
 	}); err != nil {
 		wc.log.Warn().Msgf("Failed to login with QR code: %v", err)
-		return nil
+		return nil, err
 	} else {
-		return data.([]byte)
+		return data.([]byte), nil
 	}
 }
 

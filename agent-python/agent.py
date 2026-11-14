@@ -1,0 +1,329 @@
+﻿"""matrix-wechat-agent (WeChatFerry edition).
+
+Connects to the matrix-wechat bridge over WebSocket (Authorization: Basic
+<secret>) and serves its request/response protocol, backed by WeChatFerry
+(wcferry) hooked into WeChat 3.9.12.51 on Windows.
+
+Replaces the original ComWeChatRobot-based agent (dead: WeChat 3.7.0.30
+logins are blocked by Tencent).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import io
+import logging
+import os
+import time
+from logging.handlers import RotatingFileHandler
+
+import yaml
+
+import protocol
+from wc_backend import WcBackend
+
+log = logging.getLogger("agent")
+
+
+def render_qr_png(payload: str) -> bytes:
+    """Render the login URL returned by WeChatFerry as a Matrix-ready PNG."""
+    if not isinstance(payload, str) or not payload or len(payload) > 4096:
+        raise ValueError("WeChatFerry returned an invalid QR payload")
+
+    import qrcode  # noqa: PLC0415
+
+    qr = qrcode.QRCode(
+        version=None,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=10,
+        border=4,
+    )
+    qr.add_data(payload)
+    qr.make(fit=True)
+    output = io.BytesIO()
+    qr.make_image(fill_color="black", back_color="white").save(output, format="PNG")
+    png = output.getvalue()
+    if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("Failed to render login QR code as PNG")
+    return png
+
+
+def _find_wechat_window() -> tuple[int, tuple[int, int, int, int]]:
+    """Find the QR panel through the Win32 API exposed by Wine."""
+    import ctypes  # noqa: PLC0415
+    import ctypes.wintypes  # noqa: PLC0415
+
+    user32 = ctypes.windll.user32
+    rects = []
+    callback_type = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    @callback_type
+    def collect(hwnd, _):
+        length = user32.GetWindowTextLengthW(hwnd)
+        title_buffer = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, title_buffer, length + 1)
+        title = title_buffer.value.casefold()
+        rect = ctypes.wintypes.RECT()
+        if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            width, height = rect.right - rect.left, rect.bottom - rect.top
+            if width >= 200 and height >= 200 and title in {"weixin", "wechat", "微信"}:
+                rects.append(((title == "weixin", width * height), hwnd,
+                              (rect.left, rect.top, rect.right, rect.bottom)))
+        return True
+
+    user32.EnumChildWindows(user32.GetDesktopWindow(), collect, 0)
+    if not rects:
+        raise RuntimeError("WeChat login window is not visible")
+    _, hwnd, rect = max(rects)
+    return hwnd, rect
+
+
+def _find_wechat_window_rect() -> tuple[int, int, int, int]:
+    return _find_wechat_window()[1]
+
+
+def try_resume_saved_login() -> bool:
+    """Click the remembered-account login button in the WeChat window."""
+    import ctypes  # noqa: PLC0415
+    from PIL import ImageGrab  # noqa: PLC0415
+
+    try:
+        hwnd, rect = _find_wechat_window()
+    except RuntimeError:
+        return False
+    image = ImageGrab.grab(bbox=rect, include_layered_windows=True).convert("RGB")
+    green_pixels = sum(
+        1 for red, green, blue in image.getdata()
+        if green >= 130 and green >= red + 50 and green >= blue + 25
+    )
+    if green_pixels < image.width * image.height // 100:
+        return False
+
+    left, top, right, bottom = rect
+    user32 = ctypes.windll.user32
+    user32.SetForegroundWindow(hwnd)
+    user32.SetCursorPos((left + right) // 2, top + (bottom - top) * 3 // 4)
+    user32.mouse_event(0x0002, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTDOWN
+    user32.mouse_event(0x0004, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTUP
+    return True
+
+
+def capture_wechat_login_png() -> bytes:
+    """Capture the visible WeChat login window when WCF cannot expose its URL."""
+    from PIL import ImageGrab  # noqa: PLC0415
+
+    image = ImageGrab.grab(bbox=_find_wechat_window_rect(), include_layered_windows=True)
+    output = io.BytesIO()
+    image.save(output, format="PNG")
+    png = output.getvalue()
+    if not png.startswith(b"\x89PNG\r\n\x1a\n") or len(png) < 1000:
+        raise RuntimeError("Failed to capture the WeChat login window")
+    return png
+
+
+def load_config(path: str) -> dict:
+    with open(path, "r", encoding="utf-8") as f:
+        cfg = yaml.safe_load(f) or {}
+    bridge = cfg.get("bridge") or {}
+    return {
+        "bridge": {
+            "addr": bridge.get("addr", "ws://127.0.0.1:20002"),
+            "secret": bridge.get("secret", ""),
+            "ping_interval": int(bridge.get("ping_interval", 30)),
+        },
+        "workdir": cfg.get("workdir", "./agent-data"),
+        "self_wxid": cfg.get("self_wxid", ""),
+        "log_level": (cfg.get("log") or {}).get("level", "info").lower(),
+        "log_file": (cfg.get("log") or {}).get("file")
+        or os.path.join(cfg.get("workdir", "./agent-data"), "agent.log"),
+    }
+
+
+class Agent:
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.backend: WcBackend | None = None
+        self.ws = None
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.reconnect_delay = 2
+        # The bridge routes incoming events by the MXID field of the message
+        # (see bridge internal/wechat/service.go). Every bridge request
+        # carries the MXID of the Matrix user it belongs to; remember it so
+        # pushed WeChat events reach that user. Single-user assumption: one
+        # WeChat account, events go to the most recently active bridge user.
+        self.mxid: str = ""
+
+    # --- websocket ---------------------------------------------------------
+
+    async def connect_loop(self) -> None:
+        import websockets  # noqa: PLC0415
+
+        self.loop = asyncio.get_running_loop()
+        # The bridge compares the header value after "Basic " with the
+        # configured secret, i.e. the value is the literal "Basic <secret>".
+        auth = f"Basic {self.cfg['bridge']['secret']}"
+        while True:
+            try:
+                async with websockets.connect(
+                    self.cfg["bridge"]["addr"],
+                    additional_headers={"Authorization": auth},
+                    ping_interval=self.cfg["bridge"]["ping_interval"],
+                    max_size=32 * 1024 * 1024,
+                ) as ws:
+                    self.ws = ws
+                    self.reconnect_delay = 2
+                    log.info("connected to bridge %s", self.cfg["bridge"]["addr"])
+                    await self.recv_loop(ws)
+            except Exception as e:
+                self.ws = None
+                log.warning("bridge connection lost (%s), reconnecting in %ds", e, self.reconnect_delay)
+                await asyncio.sleep(self.reconnect_delay)
+                self.reconnect_delay = min(self.reconnect_delay * 2, 60)
+
+    async def recv_loop(self, ws) -> None:
+        async for raw in ws:
+            try:
+                msg = protocol.Message.from_json(raw)
+            except Exception:
+                log.exception("failed to parse message from bridge")
+                continue
+            if msg.type == protocol.MSG_REQUEST and isinstance(msg.data, protocol.Request):
+                if msg.mxid:
+                    self.mxid = msg.mxid
+                await self.handle_request(ws, msg)
+            elif msg.type == protocol.MSG_RESPONSE:
+                log.debug("unexpected response for #%d", msg.id)
+
+    # --- request handling --------------------------------------------------
+
+    async def handle_request(self, ws, msg: protocol.Message) -> None:
+        req: protocol.Request = msg.data
+        try:
+            resp = self.process_request(msg.mxid, req)
+        except Exception as e:
+            log.exception("request %s failed", protocol.REQ_NAMES.get(req.type, req.type))
+            resp = protocol.Response(type=req.type, error=protocol.ErrorResponse(message=str(e)))
+        if msg.id:
+            out = protocol.Message(id=msg.id, mxid=msg.mxid, type=protocol.MSG_RESPONSE, data=resp)
+            try:
+                await ws.send(out.to_json())
+            except Exception as e:
+                log.warning("failed to send response #%d: %s", msg.id, e)
+
+    def process_request(self, mxid: str, req: protocol.Request) -> protocol.Response:
+        b = self.backend
+        t = req.type
+        if t == protocol.REQ_CONNECT:
+            return protocol.Response(type=t)
+        if t == protocol.REQ_DISCONNECT:
+            return protocol.Response(type=t)
+        if t == protocol.REQ_LOGIN_QR:
+            payload = b.get_login_qr()
+            if payload:
+                return protocol.Response(type=t, data=render_qr_png(payload))
+            if try_resume_saved_login():
+                log.info("confirmed the remembered WeChat account; waiting for login")
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    if b.is_login():
+                        log.info("remembered WeChat account logged in")
+                        return protocol.Response(type=t, data=b"")
+                    time.sleep(1)
+                return protocol.Response(type=t, error=protocol.ErrorResponse(
+                    code="LOGIN_CONFIRMATION_REQUIRED",
+                    message=("Saved WeChat account detected and the local login button was pressed. "
+                             "Confirm the login on your phone, then use `login` again.")))
+            log.info("WeChatFerry returned no QR URL; capturing the visible login window")
+            return protocol.Response(type=t, data=capture_wechat_login_png())
+        if t == protocol.REQ_IS_LOGIN:
+            return protocol.Response(type=t, data=b.is_login())
+        if t == protocol.REQ_GET_SELF:
+            info = b.get_self()
+            if info is None:
+                return protocol.Response(type=t, error=protocol.ErrorResponse(message="not logged in"))
+            return protocol.Response(type=t, data=info)
+        if t == protocol.REQ_GET_USER_INFO:
+            info = b.get_user_info(req.data[0])
+            if info is None:
+                return protocol.Response(type=t, error=protocol.ErrorResponse(message="user not found"))
+            return protocol.Response(type=t, data=info)
+        if t == protocol.REQ_GET_GROUP_INFO:
+            info = b.get_group_info(req.data[0])
+            if info is None:
+                return protocol.Response(type=t, error=protocol.ErrorResponse(message="group not found"))
+            return protocol.Response(type=t, data=info)
+        if t == protocol.REQ_GET_GROUP_MEMBERS:
+            return protocol.Response(type=t, data=b.get_group_members(req.data[0]))
+        if t == protocol.REQ_GET_GROUP_MEMBER_NICKNAME:
+            return protocol.Response(type=t, data=b.get_group_member_nickname(req.data[0], req.data[1]))
+        if t == protocol.REQ_GET_FRIEND_LIST:
+            return protocol.Response(type=t, data=b.get_friend_list())
+        if t == protocol.REQ_GET_GROUP_LIST:
+            return protocol.Response(type=t, data=b.get_group_list())
+        if t == protocol.REQ_EVENT:
+            b.send_event(req.data)
+            return protocol.Response(type=t, data=protocol.Event(
+                id=str(int(time.time() * 1000)), timestamp=int(time.time() * 1000),
+                from_user=protocol.User(id=""), chat=req.data.chat, type=req.data.type))
+        return protocol.Response(type=t, error=protocol.ErrorResponse(
+            message=f"unsupported request {protocol.REQ_NAMES.get(t, t)}"))
+
+    # --- event pushing -----------------------------------------------------
+
+    def push_event(self, event: protocol.Event) -> None:
+        """Called from the backend pump thread."""
+        if self.ws is None or self.loop is None:
+            log.debug("dropping event %s: not connected", event.id)
+            return
+        if not self.mxid:
+            log.warning("dropping event %s: no bridge user mxid known yet", event.id)
+            return
+        out = protocol.Message(
+            mxid=self.mxid,
+            type=protocol.MSG_REQUEST,
+            data=protocol.Request(type=protocol.REQ_EVENT, data=event))
+        log.info("pushing event id=%s type=%s from=%s chat=%s",
+                 event.id, protocol.EVENT_NAMES.get(event.type, event.type),
+                 event.from_user.id, event.chat.id)
+        try:
+            fut = asyncio.run_coroutine_threadsafe(self.ws.send(out.to_json()), self.loop)
+            fut.result(timeout=30)
+        except Exception as e:
+            log.warning("failed to push event %s: %s", event.id, e)
+
+    def run(self) -> None:
+        self.backend = WcBackend(self.cfg["workdir"], self.push_event,
+                                 self_wxid=self.cfg.get("self_wxid", ""))
+        self.backend.start()
+        asyncio.run(self.connect_loop())
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="matrix-wechat agent (WeChatFerry)")
+    parser.add_argument("-c", "--config", default="config.yaml", help="path to config file")
+    args = parser.parse_args()
+
+    cfg = load_config(args.config)
+    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    log_path = cfg["log_file"]
+    if log_path:
+        os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
+        file_handler = RotatingFileHandler(log_path, maxBytes=5 * 1024 * 1024,
+                                          backupCount=3, encoding="utf-8")
+        file_handler.setFormatter(fmt)
+        handlers.append(file_handler)
+    for h in handlers:
+        h.setFormatter(fmt)
+    logging.basicConfig(
+        level=getattr(logging, cfg["log_level"].upper(), logging.INFO),
+        handlers=handlers)
+    log.info("log file: %s", log_path)
+
+    log.info("starting matrix-wechat-agent (wcferry)")
+    Agent(cfg).run()
+
+
+if __name__ == "__main__":
+    main()

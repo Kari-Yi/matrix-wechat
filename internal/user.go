@@ -338,7 +338,7 @@ func (u *User) Connect() error {
 	return err
 }
 
-func (u *User) LoginWtihQRCode() []byte {
+func (u *User) LoginWtihQRCode() ([]byte, error) {
 	return u.Client.LoginWithQRCode()
 }
 

@@ -10,4 +10,7 @@ websockets>=17.0,<18
 # --- Config ------------------------------------------------------------------
 PyYAML>=6.0.3,<7
 
+# Render the opaque WeChatFerry login payload for Matrix.
+qrcode[pil]>=8.2,<9
+
 # Transitive dependencies come with wcferry (protobuf>=4.25, pynng, requests).
