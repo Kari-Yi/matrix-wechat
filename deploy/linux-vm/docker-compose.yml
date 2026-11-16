@@ -1,0 +1,45 @@
+# Test-/Deployment-Stack: Synapse + matrix-wechat-Bridge
+#
+# Nutzung: siehe setup.sh und README.md in diesem Ordner.
+# Ports:
+#   20002  Bridge<->Agent-WebSocket, von der Windows-VM erreichbar (Host-Mapping)
+#   17778  Appservice (nur im Docker-Netz, Synapse -> matrix-wechat)
+#   8008   Synapse-Client-API, nur auf localhost der VM (SSH-Tunnel fuer Tests)
+
+services:
+  matrix-wechat:
+    build:
+      context: ../../matrix-wechat
+    image: matrix-wechat:test
+    restart: unless-stopped
+    volumes:
+      - ./data/bridge:/data
+    ports:
+      - "20002:20002"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 17778 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - wechat-net
+
+  synapse:
+    image: matrixdotorg/synapse:latest
+    restart: unless-stopped
+    volumes:
+      - ./data/synapse:/data
+    ports:
+      - "127.0.0.1:8008:8008"
+    networks:
+      - wechat-net
+
+networks:
+  wechat-net:
+    driver: bridge

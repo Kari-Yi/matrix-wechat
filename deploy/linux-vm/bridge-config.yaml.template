@@ -1,0 +1,53 @@
+# Minimale Bridge-Konfiguration fuer die Testumgebung.
+# setup.sh ersetzt __SERVER_NAME__ und __BRIDGE_SECRET__.
+# Fehlende Felder ergaenzt der mautrix-Config-Upgrader beim ersten Start
+# aus example-config.yaml (dafuer ist die Datei absichtlich kurz).
+
+homeserver:
+    # Synapse ist im Docker-Netz unter dem Service-Namen erreichbar.
+    address: http://synapse:8008
+    domain: __SERVER_NAME__
+
+appservice:
+    # Muss vom Synapse-Container aus erreichbar sein (Docker-Netz).
+    address: http://matrix-wechat:17778
+    hostname: 0.0.0.0
+    port: 17778
+
+    id: wechat
+
+    database:
+        type: sqlite3
+        uri: /data/wechat.db
+
+    bot:
+        # Achtung (Issue #33): Dieser Name bestimmt den Bot-MXID-Namespace
+        # in der generierten registration.yaml. Nicht ohne Neu-Generierung
+        # der registration.yaml aendern.
+        username: wechatbot
+        displayname: WeChat bridge bot
+
+bridge:
+    hs_proxy: ""
+    # Agent-WebSocket (Windows-VM verbindet hierher), Port 20002.
+    listen_address: "0.0.0.0:20002"
+    listen_secret: __BRIDGE_SECRET__
+
+    # Doppelpuppeting:
+    # - login_shared_secret_map wuerde das devture/shared-secret-auth-Modul in
+    #   Synapse voraussetzen (bei Standard-Synapse NICHT aktiv).
+    # - Fuer die Testinstanz daher manuell: im Bridge-Management-Raum
+    #   '!wechat login-matrix <access_token>' verwenden (Token per
+    #   Password-Login holen, siehe README.md).
+    double_puppet_server_map:
+        __SERVER_NAME__: http://synapse:8008
+
+    permissions:
+        "__SERVER_NAME__": user
+        "@admin:__SERVER_NAME__": admin
+
+logging:
+    min_level: debug
+    writers:
+    - type: stdout
+      format: pretty-colored

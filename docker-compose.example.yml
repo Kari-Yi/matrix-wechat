@@ -1,0 +1,35 @@
+# Example for adding the bridge to an existing Synapse docker-compose setup.
+#
+# Adjust the network so that:
+#  - Synapse can reach the bridge (appservice.address in config.yaml)
+#  - the Windows agent machine can reach port 20002 (bridge.listen_address)
+services:
+  matrix-wechat:
+    image: ghcr.io/kari-yi/matrix-wechat:latest   # or build it yourself
+    restart: unless-stopped
+    volumes:
+      - ./wechat-bridge-data:/data
+    ports:
+      # Appservice port - only needs to be reachable from the synapse container.
+      # (You can drop the host mapping and use the docker network instead.)
+      - "127.0.0.1:17778:17778"
+      # Agent WebSocket - must be reachable from the Windows VM running the agent.
+      - "20002:20002"
+    healthcheck:
+      # The appservice listener must accept connections; busybox nc ships with alpine.
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 17778 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# First start:
+#   docker compose up -d          # copies example-config.yaml to ./wechat-bridge-data/config.yaml
+# Edit ./wechat-bridge-data/config.yaml (homeserver.address/domain, bridge.listen_secret, permissions)
+#   docker compose restart        # generates ./wechat-bridge-data/registration.yaml
+# Then add the registration to Synapse (app_service_config_files) and restart Synapse.
