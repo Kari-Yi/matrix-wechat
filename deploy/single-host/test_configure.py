@@ -1,0 +1,71 @@
+import tempfile
+import unittest
+from pathlib import Path
+import yaml
+from configure import configure
+
+class ConfigurationTests(unittest.TestCase):
+    def test_repeated_setup_keeps_credentials_and_rejects_conflict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = (tmp, 'example.org', 'https://matrix.example.org', 'http://192.0.2.10:17778', '@owner:example.org')
+            configure(*args)
+            paths = [Path(tmp)/'data/bridge/config.yaml', Path(tmp)/'agent-config.yaml']
+            before = [p.read_bytes() for p in paths]
+            configure(*args)
+            self.assertEqual(before, [p.read_bytes() for p in paths])
+            bridge, agent = [yaml.safe_load(p.read_text()) for p in paths]
+            self.assertEqual(bridge['bridge']['listen_secret'], agent['bridge']['secret'])
+            self.assertEqual(agent['bridge']['addr'], 'ws://matrix-wechat:20002')
+            self.assertEqual(bridge['bridge']['permissions'], {'@owner:example.org':'admin'})
+            self.assertEqual((Path(tmp)/'.env').read_text(), 'APPSERVICE_BIND_IP=192.0.2.10\n')
+            self.assertFalse((Path(tmp)/'data/synapse').exists())
+            with self.assertRaises(ValueError):
+                configure(tmp, 'different.org', *args[2:])
+            self.assertEqual(before, [p.read_bytes() for p in paths])
+    def test_stack_does_not_deploy_homeserver_or_publish_hook(self):
+        stack = yaml.safe_load(Path(__file__).with_name('compose.yaml').read_text())
+        self.assertEqual(set(stack['services']), {'matrix-wechat', 'agent'})
+        self.assertNotIn('20002', str(stack['services']['matrix-wechat'].get('ports', [])))
+        self.assertEqual(stack['services']['agent']['platform'], 'linux/amd64')
+        self.assertTrue(all(p.startswith('127.0.0.1:') for p in stack['services']['agent']['ports']))
+        self.assertIn('APPSERVICE_BIND_IP', stack['services']['matrix-wechat']['ports'][0])
+        self.assertIn('./.wcf-disclaimer-accepted:/wcf-license-accepted:ro',
+                      stack['services']['agent']['volumes'])
+
+    def test_entrypoint_installs_wechat_silently(self):
+        entrypoint = Path(__file__).with_name('entrypoint.sh').read_text()
+        self.assertIn('WeChatSetup-3.9.12.51.exe /S', entrypoint)
+        self.assertIn('.wechat-3.9.12.51-installed', entrypoint)
+        self.assertLess(entrypoint.index('wine ./injector.exe'), entrypoint.index("wine \"$python\" 'Z:\\opt\\agent\\agent.py'"))
+        self.assertIn('WCF_HOST=127.0.0.1', entrypoint)
+        self.assertIn('WCF injector ready', entrypoint)
+        self.assertIn('DISCLAIMER.md', entrypoint)
+        self.assertIn('/wcf-license-accepted', entrypoint)
+        self.assertLess(entrypoint.index('target="$WINEPREFIX/drive_c/Python312'),
+                        entrypoint.index('if [[ ! -f "$WINEPREFIX/.agent-deps" ]] ||'))
+        self.assertNotIn('Install WeChat via VNC', entrypoint)
+
+    def test_agent_image_builds_native_wine_injector(self):
+        dockerfile = Path(__file__).with_name('Dockerfile.agent').read_text()
+        self.assertIn('GOOS=windows GOARCH=amd64', dockerfile)
+        self.assertIn('COPY --from=injector-build /injector.exe', dockerfile)
+
+    def test_setup_requires_explicit_sdk_disclaimer_acknowledgement(self):
+        setup = Path(__file__).with_name('setup.sh').read_text()
+        self.assertIn('Type I ACCEPT', setup)
+        self.assertIn("acceptance\" == 'I ACCEPT'", setup)
+        self.assertIn('.wcf-disclaimer-accepted', setup)
+        self.assertIn('chmod 644 .wcf-disclaimer-accepted', setup)
+
+    def test_localhost_callback_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                configure(tmp, 'example.org', 'https://matrix.example.org', 'http://localhost:17778', '@a:example.org')
+
+    def test_dns_callback_rejected_because_it_cannot_be_bound(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                configure(tmp, 'example.org', 'https://matrix.example.org', 'https://bridge.example.org', '@a:example.org')
+
+if __name__ == '__main__':
+    unittest.main()
