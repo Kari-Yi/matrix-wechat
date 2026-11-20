@@ -11,8 +11,8 @@ From the repository root on your workstation:
 
 ```powershell
 tar -a -cf matrix-wechat-src.zip --exclude=matrix-wechat/.git --exclude='*.exe' matrix-wechat
-scp matrix-wechat-src.zip whale@<VM-IP>:~/
-scp docker-compose.yml bridge-config.yaml.template homeserver.yaml.template log.config setup.sh whale@<VM-IP>:~/
+scp matrix-wechat-src.zip USER@VM_IP:~/
+scp docker-compose.yml bridge-config.yaml.template homeserver.yaml.template log.config setup.sh USER@VM_IP:~/
 ```
 
 On the VM:
@@ -59,13 +59,13 @@ After `setup.sh` (admin password is printed at the end):
 python3 deploy/linux-vm/e2e-check.py <ADMIN_PASSWORD> [wechat.test]
 ```
 
-Checks the Synapse healthcheck, the bot DM (registration active), `!wechat ping`
-(agent channel + WeChat login) and the QR-less `!wechat login` flow.
+Checks the Synapse healthcheck, bot DM and bridge/agent request path. Real QR
+login is validated with the single-host deployment, not the mock agent here.
 
 Client API access for tests (localhost only on the VM):
 
 ```bash
-ssh -L 8008:127.0.0.1:8008 whale@<VM-IP>   # then point a Matrix client at http://localhost:8008
+ssh -L 8008:127.0.0.1:8008 USER@VM_IP   # then point a Matrix client at http://localhost:8008
 ```
 
 ## Health checks

@@ -1,46 +1,81 @@
-# Ein Linux-Gerät für die Matrix–WeChat-Bridge
+# Linux-Single-Host-Deployment
 
-**Kein zusätzlicher Synapse und keine Windows-VM.** Dein vorhandener Matrix-Server
-bleibt bestehen. Auf einem x86_64-Linux-Gerät laufen zwei Container: die Go-Bridge
-und WeChat mit dem Python-Agent unter Wine.
+Dieses Deployment betreibt den Matrix-Appservice und den Wine-basierten
+WeChat-Agenten gemeinsam auf einem x86_64-Linux-Host. Der vorhandene
+Matrix-Homeserver bleibt bestehen.
 
-**Experimentell:** Die Wine-Kombination ist noch nicht live getestet. Der Umbau
-beseitigt das Windows-Gastbetriebssystem, nicht den Ressourcenbedarf des
-WeChat-Clients. Eine konkrete RAM-Ersparnis ist noch nicht gemessen.
+## Voraussetzungen
 
-Voraussetzungen: Docker Engine + Compose, python3-yaml, curl, sudo und SSH.
-Im Ordner deploy/single-host ausführen:
+- Docker Engine mit Compose v2
+- Python 3 mit PyYAML, `curl`, `sha256sum`, `unzip` und `sudo`
+- ausgehendes HTTPS für Abhängigkeiten und Homeserver
+- TCP 17778 vom Homeserver erreichbar und auf dieses Netz begrenzt
 
-~~~sh
-bash setup.sh hatsune.at https://matrix.hatsune.at \
-  http://BRIDGE-LAN-IP:17778 @DEIN_BENUTZER:hatsune.at
-~~~
+## Vorbereiten
 
-IP und Benutzer ersetzen. Die IP muss vom bestehenden Matrix-Server erreichbar
-sein. Anschließend data/bridge/registration.yaml auf den bestehenden Server
-kopieren, dort unter app_service_config_files eintragen und Synapse neu starten.
-Keine zweite Registrierung mit denselben Bot-/Ghost-Namen parallel aktivieren.
+```sh
+bash setup.sh example.org https://matrix.example.org \
+  http://BRIDGE_LAN_IP:17778 @besitzer:example.org
+```
 
-~~~sh
+Das Skript lädt die zueinander passenden WeChat-, WeChatFerry- und
+Python-Dateien, zeigt den Haftungsausschluss des WeChatFerry-SDK für die
+erforderliche einmalige Bestätigung, hält Prüfsummen fest, erzeugt Zugangsdaten
+einmalig, baut beide Images und erstellt `data/bridge/registration.yaml`. Die
+Bestätigung, generierte Dateien und Downloads bleiben lokal und werden nicht in
+Git aufgenommen.
+
+Die Registrierung auf dem Homeserver ablegen, ihren serverseitigen Pfad unter
+`app_service_config_files` eintragen, die Homeserver-Konfiguration prüfen und
+nur den Homeserver-Dienst neu starten. Niemals zwei Appservices mit demselben
+Bot- oder Ghost-Namensraum registrieren.
+
+## Start und Anmeldung
+
+```sh
 docker compose up -d
-ssh -L 5900:127.0.0.1:5900 BENUTZER@BRIDGE-LAN-IP
-~~~
+docker compose ps
+```
 
-Mit einem VNC-Viewer localhost:5900 öffnen, WeChat installieren und am Handy den
-Login bestätigen. Danach in Matrix dem Bot schreiben: !wechat login und !wechat ping.
-Port 5900 bleibt lokal; 20002 und die Hook-Ports werden nicht veröffentlicht.
-Port 17778 nur für den Homeserver freigeben. Außerhalb des vertrauenswürdigen LANs
-HTTPS über einen Reverse Proxy verwenden.
+Beim ersten Start installiert der Agent WeChat automatisch und unbeaufsichtigt
+im dauerhaften Wine-Volume. Danach dem Bot `@wechatbot:example.org` vom
+konfigurierten Besitzerkonto schreiben:
 
-Agent immer mit docker compose restart agent komplett neu starten, damit kein
-zweiter Hook in dieselbe Sitzung injiziert wird. Bestehende Matrix-Portale und
-Schlüssel werden nicht automatisch migriert. Vor einer Ablösung Text, Medien,
-Neustart und Datenerhalt live prüfen.
+```text
+!wechat login
+```
 
-[Vollständige Einrichtung, Datensicherung und Grenzen](README.md)
+Bei einem gespeicherten Konto betätigt der Agent den lokalen Anmeldeknopf und
+der Bot fordert bei Bedarf zur Bestätigung am Handy auf. Nur bei einer frischen
+Sitzung den vom Bot gesendeten QR-Code scannen. Danach `!wechat ping` sowie Text
+und Medien in beide Richtungen prüfen.
 
-Browser-Login / browser login: forward port 6080 with SSH
-(`ssh -L 6080:127.0.0.1:6080 USER@LINUX-HOST`) and open
-http://localhost:6080/vnc.html in your browser. This port is also loopback-only.
+noVNC ist nur noch eine lokal gebundene Notfallkonsole. Bei Bedarf über SSH
+tunneln und `http://127.0.0.1:6080/vnc.html` öffnen:
 
-[Live validation status / aktueller Teststand](VALIDATION.md)
+```sh
+ssh -L 6080:127.0.0.1:6080 BENUTZER@BRIDGE_LAN_IP
+```
+
+Die Ports 5900 und 6080 niemals öffentlich freigeben.
+
+## Betrieb und Sicherung
+
+```sh
+docker compose logs --tail=100 -f
+docker compose restart matrix-wechat
+docker compose restart agent
+docker compose down
+```
+
+Nur den betroffenen Dienst ersetzen. `docker compose down -v` löscht das
+Wine-Profil und gehört nicht in den normalen Betrieb. Bei gestoppten Containern
+`data/bridge`, `data/agent`, `agent-config.yaml` und das benannte Wine-Volume
+sichern, geschützt aufbewahren und die Wiederherstellung testen.
+
+Veröffentlicht wird nur der Appservice-HTTP-Port. Agent-WebSocket und WCF bleiben
+im Compose-Netz. Den Appservice-Port an die LAN-Adresse des Bridge-Hosts binden
+oder gleichwertig per Firewall begrenzen.
+
+Siehe [`VALIDATION.md`](VALIDATION.md) und
+[`../../docs/OPERATIONS-DE.md`](../../docs/OPERATIONS-DE.md).

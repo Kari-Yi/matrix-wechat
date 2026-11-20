@@ -1,83 +1,91 @@
 # matrix-wechat
-A Matrix-WeChat puppeting bridge based on [mautrix-go](https://github.com/mautrix/go).
 
-### Documentation
+A maintained Matrix–WeChat puppeting bridge based on
+[mautrix-go](https://github.com/mautrix/go) and
+[WeChatFerry](https://github.com/lich0821/WeChatFerry).
 
-Some quick links:
+The supported deployment runs the Go appservice and a Wine-based WeChat agent
+on one x86_64 Linux host. It uses WeChat 3.9.12.51 with WeChatFerry 39.5.2.
 
-* [Bridge setup](https://docs.mau.fi/bridges/go/setup.html)
-* [Agent setup](https://github.com/duo/matrix-wechat-agent)
-* [Docker](https://hub.docker.com/r/lxduo/matrix-wechat)
-* [Step by Step (Chinese)](https://duo.github.io/posts/matrix-qq-wechat/)
+## Capabilities
 
-### Features & roadmap
+- Matrix ↔ WeChat text
+- Matrix → WeChat images
+- WeChat → Matrix images, files and voice messages
+- Matrix bot login flow with QR codes and remembered-account confirmation
+- automatic first installation of WeChat in the persistent Wine volume
+- automatic agent reconnect after a bridge-only restart
+- persistent bridge, agent and Wine data
 
-* Matrix → WeChat
-  * [ ] Message types
-    * [x] Text
-	* [x] Image
-	* [x] Sticker
-	* [x] Video
-	* [ ] Audio
-    * [x] File
-    * [x] Mention
-    * [ ] Reply
-    * [ ] Location
-  * [x] Chat types
-	* [x] Direct
-	* [x] Room
-  * [ ] Presence
-  * [ ] Redaction
-  * [ ] Group actions
-    * [ ] Join
-    * [ ] Invite
-    * [ ] Leave
-    * [ ] Kick
-	* [ ] Mute
-  * [ ] Room metadata
-    * [ ] Name
-    * [ ] Avatar
-    * [ ] Topic
-  * [ ] User metadata
-    * [ ] Name
-    * [ ] Avatar
+The Linux/Wine deployment has been exercised with text and media in both
+directions. See [`deploy/single-host/VALIDATION.md`](deploy/single-host/VALIDATION.md)
+for the exact evidence and remaining gaps.
 
-* WeChat → Matrix
-  * [ ] Message types
-    * [x] Text
-    * [x] Image
-    * [x] Sticker
-    * [x] Video
-    * [x] Audio
-    * [x] File
-    * [x] Mention
-    * [x] Reply
-    * [x] Location
-  * [ ] Chat types
-    * [x] Private
-    * [x] Group
-  * [ ] Presence
-  * [x] Redaction
-  * [ ] Group actions
-    * [ ] Invite
-    * [ ] Join
-    * [ ] Leave
-    * [ ] Kick
-	* [ ] Mute
-  * [ ] Group metadata
-    * [x] Name
-    * [x] Avatar
-	* [x] Topic
-  * [x] User metadata
-    * [x] Name
-    * [x] Avatar
-  * [ ] Login types
-	* [ ] Password
-	* [x] QR code
+## Architecture
 
-* Misc
-  * [ ] Automatic portal creation
-    * [ ] After login
-    * [ ] When added to group
-    * [x] When receiving message
-  * [x] Double puppeting
+```text
+Matrix homeserver
+    │ appservice HTTP
+matrix-wechat bridge (Docker)
+    │ authenticated internal WebSocket
+Python agent + WeChatFerry + WeChat 3.9.12.51 (Wine/Docker)
+```
+
+The WeChatFerry and appservice interfaces must stay on trusted networks. The
+single-host deployment publishes no WCF or agent WebSocket ports.
+
+## Deploy
+
+Use [`deploy/single-host/README.md`](deploy/single-host/README.md) with an
+existing homeserver. In outline:
+
+1. generate configuration, acknowledge the bundled SDK disclaimer once and
+   build the images;
+2. register the generated appservice with the homeserver;
+3. start both containers;
+4. message `@wechatbot:<server>` and run `!wechat login`;
+5. confirm the remembered account on the phone, or scan the QR code in Matrix
+   when WeChat requires a fresh login;
+6. verify text and media in both directions.
+
+noVNC is bound to loopback as a recovery console. It is not required for the
+normal installation or login path.
+
+## Development
+
+```sh
+CGO_ENABLED=1 go test -tags goolm ./...
+python -m unittest discover -s agent-python/tests -v
+python -m unittest discover -s deploy/single-host -p 'test_*.py' -v
+```
+
+Do not upgrade WeChat and WeChatFerry independently. Their binary interfaces
+are version-specific.
+
+## Data and secrets
+
+Never commit bridge configuration, appservice tokens, Matrix access tokens,
+agent secrets, downloaded installers or Wine profile data. Back up
+`data/bridge`, `data/agent`, `agent-config.yaml` and the Wine volume while the
+containers are stopped.
+
+## Limitations and risk
+
+- This is an unofficial hook-based integration and may violate WeChat policy;
+  use a dedicated account and avoid bulk or automated messaging.
+- A host or agent restart can require a new QR scan or phone confirmation.
+- Group behavior, revoke handling and double puppeting need broader live tests.
+- A complete Wine-volume restore should be tested for every production host.
+
+The project is not affiliated with Tencent or WeChat and provides no warranty.
+It does not redistribute the proprietary WeChat client; the deployment script
+downloads the pinned installer from the matching upstream release.
+
+## More
+
+- [`docs/OPERATIONS-EN.md`](docs/OPERATIONS-EN.md)
+- [`docs/OPERATIONS-DE.md`](docs/OPERATIONS-DE.md)
+- [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- [`ROADMAP.md`](ROADMAP.md)
+
+License: AGPL-3.0, matching the upstream bridge.

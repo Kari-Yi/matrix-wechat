@@ -1,0 +1,48 @@
+# Operations
+
+## Health
+
+1. Check that both containers are running without restart loops.
+2. Review recent logs for WebSocket, WCF or login errors.
+3. Run `!wechat ping` in the bot room.
+4. After a restart, send one test message in each direction.
+
+Running processes alone do not prove that the WeChat session or receive channel
+is healthy.
+
+```sh
+docker compose ps
+docker compose logs --tail=100 matrix-wechat agent
+docker inspect -f 'status={{.State.Status}} restarts={{.RestartCount}}' CONTAINER
+```
+
+## Login recovery
+
+If WeChat is logged out, run `!wechat login`. The agent resumes a remembered
+account and tells the user when phone confirmation is required. A fresh session
+receives a QR image in Matrix. Use the loopback-only noVNC console only if the
+automatic flow fails or the client needs manual recovery.
+
+## Updates and rollback
+
+1. Back up the current state and record the running image IDs.
+2. Run automated and isolated integration tests.
+3. Build candidate images without deleting the current volumes.
+4. Replace one service at a time.
+5. Verify login, text, media and persistence; roll back on failure.
+
+Do not upgrade WeChat and WeChatFerry independently.
+
+## Backup
+
+Stop both containers and back up `data/bridge`, `data/agent`,
+`agent-config.yaml` and the named Wine volume. The backup contains tokens,
+messages and account data. Encrypt it, restrict access and test restoration on
+an isolated host.
+
+## Security
+
+- restrict the appservice port to the homeserver network;
+- keep WCF, agent WebSocket, VNC and noVNC off public networks;
+- protect appservice tokens, agent secrets and Wine data;
+- use a dedicated WeChat account and avoid bulk messaging.
