@@ -226,6 +226,12 @@ func (o *Event) UnmarshalJSON(data []byte) error {
 		return err
 	}
 
+	// Send acknowledgements carry event metadata without repeating media.
+	if len(rawMsg) == 0 {
+		o.Data = nil
+		return nil
+	}
+
 	switch o.Type {
 	case EventPhoto:
 		var photos []*BlobData
