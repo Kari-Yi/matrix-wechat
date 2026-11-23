@@ -227,6 +227,45 @@ func ogg2mp3(rawData []byte) ([]byte, error) {
 	return os.ReadFile(mp3File.Name())
 }
 
+// generic2ogg transcodes any ffmpeg-readable audio (mp3/amr/...) to ogg opus.
+func generic2ogg(rawData []byte) ([]byte, error) {
+	input, err := os.CreateTemp("", "audio-in-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(input.Name())
+	os.WriteFile(input.Name(), rawData, 0o644)
+
+	oggFile, err := os.CreateTemp("", "ogg-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(oggFile.Name())
+	{
+		cmd := exec.Command(
+			"ffmpeg", "-y", "-i", input.Name(), "-c:a", "libopus", "-b:a", "24K", "-f", "ogg", oggFile.Name())
+		if err := cmd.Start(); err != nil {
+			return nil, err
+		}
+		if err := cmd.Wait(); err != nil {
+			return nil, err
+		}
+	}
+
+	return os.ReadFile(oggFile.Name())
+}
+
+// convertAudioToOgg converts incoming voice data to ogg opus. The original
+// agent sent raw SILK (decoded with the bundled silk decoder); the wcferry
+// agent sends MP3 (get_audio_msg transcodes voice on the fly). Try SILK
+// first, fall back to a generic ffmpeg transcode for anything else.
+func convertAudioToOgg(rawData []byte) ([]byte, error) {
+	if data, err := silk2ogg(rawData); err == nil {
+		return data, nil
+	}
+	return generic2ogg(rawData)
+}
+
 func GetBytes(url string) ([]byte, error) {
 	reader, err := HTTPGetReadCloser(url)
 	if err != nil {

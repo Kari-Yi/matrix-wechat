@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/rand"
@@ -194,10 +195,10 @@ func (u *User) ensureInvited(intent *appservice.IntentAPI, roomID id.RoomID, isD
 	if customPuppet != nil && customPuppet.CustomIntent() != nil {
 		extraContent["fi.mau.will_auto_accept"] = true
 	}
-	_, err := intent.InviteUser(roomID, &mautrix.ReqInviteUser{UserID: u.MXID}, extraContent)
+	_, err := intent.InviteUser(context.TODO(), roomID, &mautrix.ReqInviteUser{UserID: u.MXID}, extraContent)
 	var httpErr mautrix.HTTPError
 	if err != nil && errors.As(err, &httpErr) && httpErr.RespError != nil && strings.Contains(httpErr.RespError.Err, "is already in the room") {
-		u.bridge.StateStore.SetMembership(roomID, u.MXID, event.MembershipJoin)
+		u.bridge.StateStore.SetMembership(context.TODO(), roomID, u.MXID, event.MembershipJoin)
 		ok = true
 		return
 	} else if err != nil {
@@ -207,7 +208,7 @@ func (u *User) ensureInvited(intent *appservice.IntentAPI, roomID id.RoomID, isD
 	}
 
 	if customPuppet != nil && customPuppet.CustomIntent() != nil {
-		err = customPuppet.CustomIntent().EnsureJoined(roomID, appservice.EnsureJoinedParams{IgnoreCache: true})
+		err = customPuppet.CustomIntent().EnsureJoined(context.TODO(), roomID, appservice.EnsureJoinedParams{IgnoreCache: true})
 		if err != nil {
 			u.log.Warn().Msgf("Failed to auto-join %s: %v", roomID, err)
 			ok = false
@@ -230,7 +231,7 @@ func (u *User) GetSpaceRoom() id.RoomID {
 			return u.SpaceRoom
 		}
 
-		resp, err := u.bridge.Bot.CreateRoom(&mautrix.ReqCreateRoom{
+		resp, err := u.bridge.Bot.CreateRoom(context.TODO(), &mautrix.ReqCreateRoom{
 			Visibility: "private",
 			Name:       "WeChat",
 			Topic:      "Your WeChat bridged chats",
@@ -238,7 +239,7 @@ func (u *User) GetSpaceRoom() id.RoomID {
 				Type: event.StateRoomAvatar,
 				Content: event.Content{
 					Parsed: &event.RoomAvatarEventContent{
-						URL: u.bridge.Config.AppService.Bot.ParsedAvatar,
+						URL: u.bridge.Config.AppService.Bot.ParsedAvatar.CUString(),
 					},
 				},
 			}},
@@ -260,7 +261,7 @@ func (u *User) GetSpaceRoom() id.RoomID {
 			u.Update()
 			u.ensureInvited(u.bridge.Bot, u.SpaceRoom, false)
 		}
-	} else if !u.spaceMembershipChecked && !u.bridge.StateStore.IsInRoom(u.SpaceRoom, u.MXID) {
+	} else if !u.spaceMembershipChecked && !u.bridge.StateStore.IsInRoom(context.TODO(), u.SpaceRoom, u.MXID) {
 		u.ensureInvited(u.bridge.Bot, u.SpaceRoom, false)
 	}
 	u.spaceMembershipChecked = true
@@ -280,7 +281,7 @@ func (u *User) GetManagementRoom() id.RoomID {
 		if !u.bridge.Config.Bridge.FederateRooms {
 			creationContent["m.federate"] = false
 		}
-		resp, err := u.bridge.Bot.CreateRoom(&mautrix.ReqCreateRoom{
+		resp, err := u.bridge.Bot.CreateRoom(context.TODO(), &mautrix.ReqCreateRoom{
 			Topic:           "WeChat bridge notices",
 			IsDirect:        true,
 			CreationContent: creationContent,
@@ -405,7 +406,7 @@ func (u *User) UpdateDirectChats(chats map[id.UserID][]id.RoomID) {
 	var err error
 	if u.bridge.Config.Homeserver.Software == bridgeconfig.SoftwareAsmux {
 		urlPath := intent.BuildClientURL("unstable", "com.beeper.asmux", "dms")
-		_, err = intent.MakeFullRequest(mautrix.FullRequest{
+		_, err = intent.MakeFullRequest(context.TODO(), mautrix.FullRequest{
 			Method:      method,
 			URL:         urlPath,
 			Headers:     http.Header{"X-Asmux-Auth": {u.bridge.AS.Registration.AppToken}},
@@ -413,7 +414,7 @@ func (u *User) UpdateDirectChats(chats map[id.UserID][]id.RoomID) {
 		})
 	} else {
 		existingChats := make(map[id.UserID][]id.RoomID)
-		err = intent.GetAccountData(event.AccountDataDirectChats.Type, &existingChats)
+		err = intent.GetAccountData(context.TODO(), event.AccountDataDirectChats.Type, &existingChats)
 		if err != nil {
 			u.log.Warn().Msgf("Failed to get m.direct list to update it: %v", err)
 			return
@@ -427,7 +428,7 @@ func (u *User) UpdateDirectChats(chats map[id.UserID][]id.RoomID) {
 				chats[userID] = rooms
 			}
 		}
-		err = intent.SetAccountData(event.AccountDataDirectChats.Type, &chats)
+		err = intent.SetAccountData(context.TODO(), event.AccountDataDirectChats.Type, &chats)
 	}
 
 	if err != nil {
@@ -624,15 +625,15 @@ func (br *WechatBridge) loadDBUser(dbUser *database.User, mxid *id.UserID) *User
 		stopChecker := make(chan struct{})
 		br.checkers[user.MXID] = stopChecker
 		go func() {
-			br.Log.Infofln("Checker for %s started, interval: %v", user.MXID, checkerInterval)
+			br.ZLog.Info().Msgf("Checker for %s started, interval: %v", user.MXID, checkerInterval)
 
 			clock := time.NewTicker(checkerInterval)
 			defer func() {
 				if panicErr := recover(); panicErr != nil {
-					br.Log.Warnfln("Panic in checker %s: %v\n%s", user.MXID, panicErr, debug.Stack())
+					br.ZLog.Warn().Msgf("Panic in checker %s: %v\n%s", user.MXID, panicErr, debug.Stack())
 				}
 
-				br.Log.Infofln("Checker for %s stopped", user.MXID)
+				br.ZLog.Info().Msgf("Checker for %s stopped", user.MXID)
 				clock.Stop()
 			}()
 
@@ -649,8 +650,8 @@ func (br *WechatBridge) loadDBUser(dbUser *database.User, mxid *id.UserID) *User
 						}
 						preStatus = status
 
-						if _, err := br.Bot.SendMessageEvent(user.GetManagementRoom(), event.EventMessage, content); err != nil {
-							br.Log.Warnfln("Failed to report checker status: %v", err)
+						if _, err := br.Bot.SendMessageEvent(context.TODO(), user.GetManagementRoom(), event.EventMessage, content); err != nil {
+							br.ZLog.Warn().Msgf("Failed to report checker status: %v", err)
 						}
 					}
 				case <-stopChecker:

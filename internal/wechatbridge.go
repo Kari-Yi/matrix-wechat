@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -154,16 +155,16 @@ func (br *WechatBridge) CreatePrivatePortal(roomID id.RoomID, brInviter bridge.U
 	intent := puppet.DefaultIntent()
 	errorMessage := fmt.Sprintf("You already have a private chat portal with me at [%[1]s](https://matrix.to/#/%[1]s)", portal.MXID)
 	errorContent := format.RenderMarkdown(errorMessage, true, false)
-	_, _ = intent.SendMessageEvent(roomID, event.EventMessage, errorContent)
+	_, _ = intent.SendMessageEvent(context.TODO(), roomID, event.EventMessage, errorContent)
 	br.ZLog.Debug().Msgf("Leaving private chat room %s as %s after accepting invite from %s as we already have chat with the user", roomID, puppet.MXID, inviter.MXID)
-	_, _ = intent.LeaveRoom(roomID)
+	_, _ = intent.LeaveRoom(context.TODO(), roomID)
 }
 
 func (br *WechatBridge) createPrivatePortalFromInvite(roomID id.RoomID, inviter *User, puppet *Puppet, portal *Portal) {
 	// TODO check if room is already encrypted
 	var existingEncryption event.EncryptionEventContent
 	var encryptionEnabled bool
-	err := portal.MainIntent().StateEvent(roomID, event.StateEncryption, "", &existingEncryption)
+	err := portal.MainIntent().StateEvent(context.TODO(), roomID, event.StateEncryption, "", &existingEncryption)
 	if err != nil {
 		portal.log.Warn().Msgf("Failed to check if encryption is enabled in private chat room %s", roomID)
 	} else {
@@ -179,37 +180,37 @@ func (br *WechatBridge) createPrivatePortalFromInvite(roomID id.RoomID, inviter 
 	intent := puppet.DefaultIntent()
 
 	if br.Config.Bridge.Encryption.Default || encryptionEnabled {
-		_, err := intent.InviteUser(roomID, &mautrix.ReqInviteUser{UserID: br.Bot.UserID})
+		_, err := intent.InviteUser(context.TODO(), roomID, &mautrix.ReqInviteUser{UserID: br.Bot.UserID})
 		if err != nil {
 			portal.log.Warn().Msgf("Failed to invite bridge bot to enable e2be: %v", err)
 		}
-		err = br.Bot.EnsureJoined(roomID)
+		err = br.Bot.EnsureJoined(context.TODO(), roomID)
 		if err != nil {
 			portal.log.Warn().Msgf("Failed to join as bridge bot to enable e2be: %v", err)
 		}
 		if !encryptionEnabled {
-			_, err = intent.SendStateEvent(roomID, event.StateEncryption, "", portal.GetEncryptionEventContent())
+			_, err = intent.SendStateEvent(context.TODO(), roomID, event.StateEncryption, "", portal.GetEncryptionEventContent())
 			if err != nil {
 				portal.log.Warn().Msgf("Failed to enable e2be: %v", err)
 			}
 		}
-		br.AS.StateStore.SetMembership(roomID, inviter.MXID, event.MembershipJoin)
-		br.AS.StateStore.SetMembership(roomID, puppet.MXID, event.MembershipJoin)
-		br.AS.StateStore.SetMembership(roomID, br.Bot.UserID, event.MembershipJoin)
+		br.AS.StateStore.SetMembership(context.TODO(), roomID, inviter.MXID, event.MembershipJoin)
+		br.AS.StateStore.SetMembership(context.TODO(), roomID, puppet.MXID, event.MembershipJoin)
+		br.AS.StateStore.SetMembership(context.TODO(), roomID, br.Bot.UserID, event.MembershipJoin)
 		portal.Encrypted = true
 	}
-	_, _ = portal.MainIntent().SetRoomTopic(portal.MXID, portal.Topic)
+	_, _ = portal.MainIntent().SetRoomTopic(context.TODO(), portal.MXID, portal.Topic)
 	if portal.shouldSetDMRoomMetadata() {
-		_, err = portal.MainIntent().SetRoomName(portal.MXID, portal.Name)
+		_, err = portal.MainIntent().SetRoomName(context.TODO(), portal.MXID, portal.Name)
 		portal.NameSet = err == nil
-		_, err = portal.MainIntent().SetRoomAvatar(portal.MXID, portal.AvatarURL)
+		_, err = portal.MainIntent().SetRoomAvatar(context.TODO(), portal.MXID, portal.AvatarURL)
 		portal.AvatarSet = err == nil
 	}
 	portal.Update(nil)
-	portal.UpdateBridgeInfo()
-	_, _ = intent.SendNotice(roomID, "Private chat portal created")
+	portal.UpdateBridgeInfo(context.TODO())
+	_, _ = intent.SendNotice(context.TODO(), roomID, "Private chat portal created")
 }
 
-func (br *WechatBridge) HandlePresence(evt *event.Event) {
+func (br *WechatBridge) HandlePresence(ctx context.Context, evt *event.Event) {
 	// TODO:
 }

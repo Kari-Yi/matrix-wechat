@@ -1,0 +1,22 @@
+name: test (bridge)
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: docker build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build image (CGO, goolm, ffmpeg runtime)
+        run: docker build -t matrix-wechat:ci .

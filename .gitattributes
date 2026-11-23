@@ -1,0 +1,4 @@
+# Keep shell scripts LF-only: CRLF breaks shebangs inside Linux containers.
+*.sh text eol=lf
+
+deploy/single-host/*.sh text eol=lf

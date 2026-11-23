@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"time"
 
@@ -68,7 +69,7 @@ func (p *Portal) Insert() {
 		p.lastSyncTs(), p.FirstEventID.String(), p.NextBatchID.String(),
 	}
 
-	_, err := p.db.Exec(query, args...)
+	_, err := p.db.Exec(context.TODO(), query, args...)
 	if err != nil {
 		p.log.Warn().Msgf("Failed to insert %s: %v", p.Key, err)
 	}
@@ -88,9 +89,9 @@ func (p *Portal) Update(txn dbutil.Transaction) {
 
 	var err error
 	if txn != nil {
-		_, err = txn.Exec(query, args...)
+		_, err = txn.ExecContext(context.TODO(), query, args...)
 	} else {
-		_, err = p.db.Exec(query, args...)
+		_, err = p.db.Exec(context.TODO(), query, args...)
 	}
 	if err != nil {
 		p.log.Warn().Msgf("Failed to update %s: %v", p.Key, err)
@@ -106,7 +107,7 @@ func (p *Portal) Delete() {
 		p.Key.UID, p.Key.Receiver,
 	}
 
-	_, err := p.db.Exec(query, args...)
+	_, err := p.db.Exec(context.TODO(), query, args...)
 	if err != nil {
 		p.log.Warn().Msgf("Failed to delete %s: %v", p.Key, err)
 	}

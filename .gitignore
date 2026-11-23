@@ -10,3 +10,18 @@ config.yaml
 registration.yaml
 matrix-wechat.db
 
+# Built binaries
+/matrix-wechat
+/matrix-wechat.exe
+/*.exe
+
+# Windows dev-run leftovers (configupgrade temp files)
+/mautrix-config-*.yaml
+
+# SQLite runtime files
+*.db
+*.db-shm
+*.db-wal
+
+*.log
+

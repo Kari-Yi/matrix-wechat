@@ -1,6 +1,10 @@
 package internal
 
-import "maunium.net/go/mautrix/id"
+import (
+	"context"
+
+	"maunium.net/go/mautrix/id"
+)
 
 func (p *Puppet) SwitchCustomMXID(accessToken string, mxid id.UserID) error {
 	p.CustomMXID = mxid
@@ -32,7 +36,7 @@ func (p *Puppet) ClearCustomMXID() {
 }
 
 func (p *Puppet) StartCustomMXID(reloginOnFail bool) error {
-	newIntent, newAccessToken, err := p.bridge.DoublePuppet.Setup(p.CustomMXID, p.AccessToken, reloginOnFail)
+	newIntent, newAccessToken, err := p.bridge.DoublePuppet.Setup(context.TODO(), p.CustomMXID, p.AccessToken, reloginOnFail)
 	if err != nil {
 		p.ClearCustomMXID()
 		return err

@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sort"
@@ -65,8 +66,8 @@ func (f *Formatter) GetMatrixInfoByUID(roomID id.RoomID, uid types.UID) (id.User
 	}
 	if user := f.bridge.GetUserByUID(uid); user != nil {
 		mxid = user.MXID
-		member := f.bridge.StateStore.GetMember(roomID, user.MXID)
-		if len(member.Displayname) > 0 {
+		member, err := f.bridge.StateStore.GetMember(context.TODO(), roomID, user.MXID)
+		if err == nil && member != nil && len(member.Displayname) > 0 {
 			displayname = member.Displayname
 		}
 	}
@@ -75,7 +76,7 @@ func (f *Formatter) GetMatrixInfoByUID(roomID id.RoomID, uid types.UID) (id.User
 }
 
 func (f *Formatter) ParseMatrix(html string, mentions *event.Mentions) (string, []string) {
-	ctx := format.NewContext()
+	ctx := format.NewContext(context.TODO())
 
 	var mentionedUIDs []string
 	if mentions != nil {
