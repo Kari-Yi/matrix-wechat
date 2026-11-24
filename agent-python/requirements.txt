@@ -1,0 +1,13 @@
+﻿# --- WeChat hook (pinned, see docs/DEPLOYMENT-DE.md section 10a) --------------
+# wcferry 39.5.2 (PyPI 39.5.2.0) is the hook build for WeChat 3.9.12.51 x64.
+# Newer wcferry releases (e.g. 39.6.0.0) are 32-bit builds for other WeChat
+# versions and CANNOT inject into the x64 client -> LoadLibrary error 5.
+wcferry==39.5.2
+
+# --- WebSocket bridge protocol ------------------------------------------------
+websockets>=17.0,<18
+
+# --- Config ------------------------------------------------------------------
+PyYAML>=6.0.3,<7
+
+# Transitive dependencies come with wcferry (protobuf>=4.25, pynng, requests).
