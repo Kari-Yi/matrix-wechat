@@ -1,0 +1,22 @@
+# Connection to the matrix-wechat bridge (the Go bridge runs a WebSocket
+# server, see bridge.example-config: bridge.listen_address / listen_secret).
+bridge:
+  # WebSocket address of the bridge (host:port where the bridge listens).
+  addr: ws://127.0.0.1:20002
+  # Must match bridge.listen_secret in the bridge config.
+  secret: foobar
+  # WebSocket ping interval in seconds.
+  ping_interval: 30
+
+# Directory for temporary media files (sent/received attachments).
+workdir: ./agent-data
+
+# Optional fallback account ID when Wine/WCF returns an empty own profile.
+# Set this to the account logged into this agent. Used only while logged in.
+# A nonempty ID reported by WCF takes priority.
+self_wxid: ""
+
+log:
+  level: info
+  # Rotating log file (5 MB x 3). Empty disables file logging.
+  file: ./agent-data/agent.log

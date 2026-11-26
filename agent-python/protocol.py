@@ -372,6 +372,8 @@ class Response:
                 d["data"] = [i.to_dict() for i in self.data]
             elif isinstance(self.data, (UserInfo, GroupInfo)):
                 d["data"] = self.data.to_dict()
+            elif isinstance(self.data, (bytes, bytearray)):
+                d["data"] = base64.b64encode(self.data).decode("ascii")
             else:
                 d["data"] = self.data
         return d
@@ -383,7 +385,9 @@ class Response:
         raw = data.get("data")
         t = data.get("type", 0)
         parsed: Any = raw
-        if t == REQ_EVENT and isinstance(raw, dict):
+        if t == REQ_LOGIN_QR and isinstance(raw, str):
+            parsed = base64.b64decode(raw)
+        elif t == REQ_EVENT and isinstance(raw, dict):
             parsed = Event.from_dict(raw)
         elif t == REQ_GET_SELF or t == REQ_GET_USER_INFO:
             parsed = UserInfo.from_dict(raw) if isinstance(raw, dict) else raw
