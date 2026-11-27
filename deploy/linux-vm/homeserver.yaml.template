@@ -1,0 +1,57 @@
+# Synapse-Konfiguration fuer die Testumgebung (generiert von setup.sh).
+# Platzhalter: __SERVER_NAME__, __REG_SHARED_SECRET__, __MACAROON_SECRET__, __FORM_SECRET__
+
+server_name: "__SERVER_NAME__"
+pid_file: /data/homeserver.pid
+
+listeners:
+  - port: 8008
+    tls: false
+    type: http
+    x_forwarded: true
+    resources:
+      - names: [client, federation]
+        compress: false
+
+database:
+  name: sqlite3
+  args:
+    database: /data/homeserver.db
+
+log_config: "/data/log.config"
+media_store_path: /data/media_store
+
+# Fuer Doppelpuppeting der Bridge (login_shared_secret_map).
+registration_shared_secret: "__REG_SHARED_SECRET__"
+
+# Test-Instanz: Registrierung erlaubt (fuer Test-User per
+# register_new_matrix_user / Shared Secret).
+enable_registration: true
+enable_registration_without_verification: true
+report_stats: false
+enable_metrics: false
+
+macaroon_secret_key: "__MACAROON_SECRET__"
+form_secret: "__FORM_SECRET__"
+
+signing_key_path: "/data/synapse.signing.key"
+
+trusted_key_servers:
+  - server_name: "matrix.org"
+suppress_key_server_warning: true
+
+# Testinstanz: Login-Ratelimits lockern (e2e-check loggt mehrfach ein).
+rc_login:
+  address:
+    per_second: 50
+    burst_count: 200
+  account:
+    per_second: 50
+    burst_count: 200
+  failed_attempts:
+    per_second: 50
+    burst_count: 200
+
+# Die Bridge schreibt die registration.yaml; setup.sh kopiert sie hierher.
+app_service_config_files:
+  - /data/registration.yaml
