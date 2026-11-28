@@ -1,0 +1,7 @@
+/assets/*
+/data/
+/agent-config.yaml
+/.env
+/.wcf-disclaimer-accepted
+/__pycache__/
+/*.local.*

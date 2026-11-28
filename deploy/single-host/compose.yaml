@@ -1,0 +1,44 @@
+name: matrix-wechat-single
+services:
+  matrix-wechat:
+    build:
+      context: ../..
+    image: matrix-wechat:single-host
+    restart: unless-stopped
+    volumes:
+      - ./data/bridge:/data
+    ports:
+      - "${APPSERVICE_BIND_IP:?run setup.sh first}:17778:17778"
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+  agent:
+    platform: linux/amd64
+    build:
+      context: ../..
+      dockerfile: deploy/single-host/Dockerfile.agent
+    restart: unless-stopped
+    init: true
+    depends_on:
+      - matrix-wechat
+    environment:
+      DISPLAY: :99
+      WINEPREFIX: /home/agent/.wine
+      WINEDEBUG: -all
+      WINEDLLOVERRIDES: "mscoree,mshtml="
+    volumes:
+      - wine:/home/agent/.wine
+      - ./agent-config.yaml:/config/agent.yaml:ro
+      - ./data/agent:/work
+      - ./.wcf-disclaimer-accepted:/wcf-license-accepted:ro
+    ports:
+      - "127.0.0.1:5900:5900"
+      - "127.0.0.1:6080:6080"
+    shm_size: 256m
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  wine:

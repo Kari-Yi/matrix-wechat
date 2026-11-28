@@ -1,0 +1,22 @@
+FROM golang:1.27-alpine AS injector-build
+WORKDIR /src
+COPY deploy/single-host/injector/ ./
+RUN GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o /injector.exe .
+
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN dpkg --add-architecture i386 && apt-get update && apt-get install -y --no-install-recommends \
+    wine wine64 wine32:i386 xvfb x11vnc openbox x11-utils fonts-wqy-zenhei \
+    ca-certificates curl unzip python3 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends novnc websockify && rm -rf /var/lib/apt/lists/*
+RUN useradd --create-home --uid 10001 agent && mkdir -p /work /home/agent/.wine && chown agent:agent /work /home/agent/.wine
+COPY agent-python /opt/agent
+COPY deploy/single-host/assets /opt/assets
+COPY deploy/single-host/entrypoint.sh /usr/local/bin/start-agent
+COPY deploy/single-host/patch_wcferry.py /opt/patch_wcferry.py
+COPY --from=injector-build /injector.exe /opt/injector.exe
+RUN sed -i 's/\r$//' /usr/local/bin/start-agent && chmod +x /usr/local/bin/start-agent && chmod -R a+rX /opt/agent /opt/assets
+USER agent
+ENV WINEPREFIX=/home/agent/.wine WINEARCH=win64 DISPLAY=:99 WINEDEBUG=-all
+WORKDIR /work
+ENTRYPOINT ["/usr/local/bin/start-agent"]
