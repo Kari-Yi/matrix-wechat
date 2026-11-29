@@ -1,0 +1,35 @@
+# Validation
+
+## Automated checks
+
+- the full Go suite passes with `-tags goolm`
+- agent protocol, identity, media and QR-login regressions pass
+- single-host configuration, silent-install and WCF patch tests pass
+- both Compose deployments parse successfully
+- deployment shell scripts pass syntax checks
+
+## Live checks completed
+
+- WeChat 3.9.12.51 and WeChatFerry 39.5.2 run under Wine
+- Matrix → WeChat text and PNG delivery
+- WeChat → Matrix text, JPEG, PDF and voice delivery
+- downloaded Matrix media had the expected MIME types and file signatures
+- a bridge-only restart reconnected automatically and passed a fresh round trip
+- bridge database online backup and isolated SQLite restore passed integrity checks
+
+## Candidate checks
+
+The Matrix QR-login path and silent first installation have automated coverage
+and must pass a fresh production login before being marked live-verified. noVNC
+remains available as a recovery path during that acceptance test.
+
+## Remaining operational checks
+
+- stop, copy and restore the complete Wine volume on an isolated host
+- repeat login and message tests after a cold host restart
+- monitor peak memory and disk growth over extended operation
+- broaden group, mention, revoke and double-puppeting coverage
+
+The deployment is intended for controlled use with one Matrix owner and one
+dedicated WeChat account. Keep a rollback path and do not treat automated checks
+as evidence for behavior that is explicitly listed as pending above.
