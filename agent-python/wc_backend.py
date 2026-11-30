@@ -79,6 +79,7 @@ _DESC_RE = re.compile(r'poiname="([^"]*)"|des="([^"]*)"', re.S)
 _REFERMSG_RE = re.compile(r"<refermsg>.*?<content>(.*?)</content>.*?</refermsg>", re.S)
 
 CONTACTS_CACHE_TTL = 60.0
+AVATAR_CACHE_TTL = 300.0
 
 
 def _xml_child_text(xml: str, tag: str) -> str:
@@ -182,6 +183,7 @@ class WcBackend:
         self._configured_self = self_wxid
         self._contacts: List[Dict[str, Any]] = []
         self._contacts_at: float = 0.0
+        self._avatars: Dict[str, tuple[str, float]] = {}
 
     # --- lifecycle ---------------------------------------------------------
 
@@ -323,6 +325,7 @@ class WcBackend:
         return protocol.UserInfo(
             id=self._self,
             name=info.get("name") or "",
+            avatar=self._get_avatar(self._self, info),
             remark=info.get("remark") or "")
 
     def _get_contacts(self) -> List[Dict[str, Any]]:
@@ -336,12 +339,47 @@ class WcBackend:
         self._contacts_at = now
         return self._contacts
 
+    def _get_avatar(self, wxid: str, contact: Optional[Dict[str, Any]] = None) -> str:
+        """Return a contact's profile image URL from WeChat's local database."""
+        if not wxid:
+            return ""
+
+        # Some compatible backends include the URL directly in contact rows.
+        contact = contact or {}
+        for key in ("avatar", "bigHeadImgUrl", "smallHeadImgUrl"):
+            url = contact.get(key) or ""
+            if url:
+                return str(url)
+
+        now = time.time()
+        cached = self._avatars.get(wxid)
+        if cached and now - cached[1] < AVATAR_CACHE_TTL:
+            return cached[0]
+
+        # wcferry 39.5.2 omits avatars from get_contacts(), but exposes the
+        # standard WeChat ContactHeadImgUrl table through query_sql().
+        escaped = wxid.replace("'", "''")
+        sql = ("SELECT bigHeadImgUrl, smallHeadImgUrl FROM ContactHeadImgUrl "
+               f"WHERE usrName = '{escaped}' LIMIT 1;")
+        url = ""
+        try:
+            rows = self.wcf.query_sql("MicroMsg.db", sql)
+            if rows:
+                row = rows[0]
+                url = row.get("bigHeadImgUrl") or row.get("smallHeadImgUrl") or ""
+        except Exception as exc:
+            # Avatar support is optional on forks with a different DB schema.
+            log.debug("failed to read avatar for %s: %s", wxid, exc)
+        self._avatars[wxid] = (str(url), now)
+        return str(url)
+
     def get_user_info(self, wxid: str) -> Optional[protocol.UserInfo]:
         # get_info_by_wxid is not implemented in wcferry -> search contacts.
         for c in self._get_contacts():
             if c.get("wxid") == wxid:
                 return protocol.UserInfo(
                     id=wxid, name=c.get("name") or "",
+                    avatar=self._get_avatar(wxid, c),
                     remark=c.get("remark") or "")
         return None
 
@@ -375,12 +413,13 @@ class WcBackend:
         return out
 
     def get_group_info(self, wxid: str) -> Optional[protocol.GroupInfo]:
-        rooms = self.get_group_list()
-        for r in rooms:
-            if r.id == wxid:
-                r.members = list(self.wcf.get_chatroom_members(wxid).keys())
-                return r
-        return protocol.GroupInfo(id=wxid, members=list(self.wcf.get_chatroom_members(wxid).keys()))
+        members = list(self.wcf.get_chatroom_members(wxid).keys())
+        for c in self._get_contacts():
+            if c.get("wxid") == wxid:
+                return protocol.GroupInfo(
+                    id=wxid, name=c.get("name") or "",
+                    avatar=self._get_avatar(wxid, c), members=members)
+        return protocol.GroupInfo(id=wxid, avatar=self._get_avatar(wxid), members=members)
 
     def get_group_members(self, wxid: str) -> List[str]:
         return list(self.wcf.get_chatroom_members(wxid).keys())
