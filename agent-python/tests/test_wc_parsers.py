@@ -328,6 +328,47 @@ class TestParsers(unittest.TestCase):
         self.assertEqual(info.remark, "R")
         self.assertIsNone(b.get_user_info("wxid_missing"))
 
+    def test_get_user_info_loads_avatar_from_wechat_database(self):
+        b = FakeBackend()
+        b._wcf = mock.MagicMock()
+        b._wcf.get_contacts.return_value = [
+            {"wxid": "wxid_x", "name": "X", "remark": "R"},
+        ]
+        b._wcf.query_sql.return_value = [{
+            "bigHeadImgUrl": "https://example.test/large.jpg",
+            "smallHeadImgUrl": "https://example.test/small.jpg",
+        }]
+
+        info = b.get_user_info("wxid_x")
+
+        self.assertEqual(info.avatar, "https://example.test/large.jpg")
+        b._wcf.query_sql.assert_called_once_with(
+            "MicroMsg.db",
+            "SELECT bigHeadImgUrl, smallHeadImgUrl FROM ContactHeadImgUrl "
+            "WHERE usrName = 'wxid_x' LIMIT 1;")
+
+    def test_get_user_info_prefers_avatar_in_contact_row(self):
+        b = FakeBackend()
+        b._wcf = mock.MagicMock()
+        b._wcf.get_contacts.return_value = [{
+            "wxid": "wxid_x", "name": "X", "avatar": "https://example.test/direct.jpg",
+        }]
+
+        info = b.get_user_info("wxid_x")
+
+        self.assertEqual(info.avatar, "https://example.test/direct.jpg")
+        b._wcf.query_sql.assert_not_called()
+
+    def test_avatar_database_failure_is_non_fatal_and_cached(self):
+        b = FakeBackend()
+        b._wcf = mock.MagicMock()
+        b._wcf.get_contacts.return_value = [{"wxid": "wxid_x", "name": "X"}]
+        b._wcf.query_sql.side_effect = RuntimeError("table unavailable")
+
+        self.assertEqual(b.get_user_info("wxid_x").avatar, "")
+        self.assertEqual(b.get_user_info("wxid_x").avatar, "")
+        b._wcf.query_sql.assert_called_once()
+
     def test_get_group_list_from_contacts(self):
         b = FakeBackend()
         b._wcf = mock.MagicMock()
@@ -338,6 +379,22 @@ class TestParsers(unittest.TestCase):
         ]
         groups = b.get_group_list()
         self.assertEqual([g.id for g in groups], ["room@chatroom"])
+
+    def test_get_group_info_loads_avatar(self):
+        b = FakeBackend()
+        b._wcf = mock.MagicMock()
+        b._wcf.get_contacts.return_value = [
+            {"wxid": "room@chatroom", "name": "Room"},
+        ]
+        b._wcf.get_chatroom_members.return_value = {"wxid_x": "X"}
+        b._wcf.query_sql.return_value = [{
+            "bigHeadImgUrl": "https://example.test/room.jpg",
+        }]
+
+        group = b.get_group_info("room@chatroom")
+
+        self.assertEqual(group.avatar, "https://example.test/room.jpg")
+        self.assertEqual(group.members, ["wxid_x"])
 
 
 if __name__ == "__main__":

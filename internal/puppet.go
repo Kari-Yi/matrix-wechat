@@ -63,10 +63,10 @@ func (p *Puppet) DefaultIntent() *appservice.IntentAPI {
 }
 
 func (p *Puppet) UpdateAvatar(source *User, forceAvatarSync bool, forcePortalSync bool) bool {
-	changed := false
-	if forceAvatarSync {
-		changed = source.updateAvatar(p.UID, &p.Avatar, &p.AvatarURL, &p.AvatarSet, p.log, p.DefaultIntent())
-	}
+	// Sync() already decides whether an avatar lookup is needed. Limiting the
+	// lookup to explicit forced syncs made user_avatar_sync and first-time
+	// avatar population ineffective.
+	changed := source.updateAvatar(p.UID, &p.Avatar, &p.AvatarURL, &p.AvatarSet, p.log, p.DefaultIntent())
 	if !changed || p.Avatar == "unauthorized" {
 		if forcePortalSync {
 			go p.updatePortalAvatar()
