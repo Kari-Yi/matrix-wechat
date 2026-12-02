@@ -49,6 +49,13 @@ bot asks for phone confirmation when necessary. For a fresh session, scan the
 QR image sent by the bot. Follow with `!wechat ping`, then test text and media
 in both directions.
 
+New installations enable Matrix end-to-bridge encryption for newly created
+WeChat portals and management rooms. The bridge terminates Matrix encryption
+and processes plaintext to forward messages to WeChat. For existing installs,
+the explicit `bridge.migrate_existing_to_encryption` setting also migrates known
+management, direct and group rooms. Enabling Matrix room encryption is permanent
+and should only be done after backup and validation.
+
 noVNC remains available only as a recovery console. Both ports are bound to
 host loopback; tunnel one when diagnostics are necessary:
 

@@ -97,6 +97,9 @@ func (br *WechatBridge) Start() {
 	br.WaitWebsocketConnected()
 	go br.WechatService.Start()
 	go br.StartUsers()
+	if br.Config.Bridge.MigrateExistingToEncryption {
+		go br.MigrateExistingRoomsToEncryption()
+	}
 }
 
 func (br *WechatBridge) Stop() {

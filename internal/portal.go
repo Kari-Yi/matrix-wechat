@@ -1016,8 +1016,12 @@ func (p *Portal) shouldSetDMRoomMetadata() bool {
 }
 
 func (p *Portal) GetEncryptionEventContent() (evt *event.EncryptionEventContent) {
+	return getEncryptionEventContent(p.bridge)
+}
+
+func getEncryptionEventContent(br *WechatBridge) (evt *event.EncryptionEventContent) {
 	evt = &event.EncryptionEventContent{Algorithm: id.AlgorithmMegolmV1}
-	if rot := p.bridge.Config.Bridge.Encryption.Rotation; rot.EnableCustom {
+	if rot := br.Config.Bridge.Encryption.Rotation; rot.EnableCustom {
 		evt.RotationPeriodMillis = rot.Milliseconds
 		evt.RotationPeriodMessages = rot.Messages
 	}
