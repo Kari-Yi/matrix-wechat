@@ -24,6 +24,7 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual(bridge['bridge']['listen_secret'], agent['bridge']['secret'])
             self.assertEqual(agent['bridge']['addr'], 'ws://matrix-wechat:20002')
             self.assertEqual(bridge['bridge']['permissions'], {'@owner:example.org':'admin'})
+            self.assertIs(bridge['bridge']['migrate_existing_to_encryption'], True)
             self.assertEqual(bridge['bridge']['encryption'], {
                 'allow': True, 'default': True,
                 'appservice': False, 'require': False,
@@ -91,11 +92,30 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual(path.stat().st_gid, backup.stat().st_gid)
             migrated = yaml.safe_load(path.read_text())
             self.assertEqual(migrated['bridge']['listen_secret'], 'keep-me')
+            self.assertIs(migrated['bridge']['migrate_existing_to_encryption'], True)
             self.assertEqual(migrated['bridge']['encryption'], {
                 'allow': True, 'default': True,
                 'appservice': False, 'require': False,
             })
             self.assertIsNone(enable_encryption(path))
+
+    def test_encryption_migration_reuses_original_rollback_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'config.yaml'
+            backup = Path(tmp) / 'config.yaml.before-e2ee'
+            backup.write_bytes(b'original rollback\n')
+            path.write_text(
+                'bridge:\n'
+                '  encryption:\n'
+                '    allow: true\n'
+                '    default: true\n'
+                '    appservice: false\n'
+                '    require: false\n')
+
+            self.assertEqual(enable_encryption(path), backup)
+            self.assertEqual(backup.read_bytes(), b'original rollback\n')
+            migrated = yaml.safe_load(path.read_text())
+            self.assertIs(migrated['bridge']['migrate_existing_to_encryption'], True)
 
 if __name__ == '__main__':
     unittest.main()

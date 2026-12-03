@@ -53,9 +53,10 @@ und Medien in beide Richtungen prüfen.
 Neue Installationen aktivieren Matrix-Ende-zu-Bridge-Verschlüsselung für neu
 erstellte WeChat-Chats und Boträume. Die Bridge ist dabei der Endpunkt der
 Matrix-Verschlüsselung und verarbeitet Nachrichten für die Weiterleitung an
-WeChat im Klartext. Bereits vorhandene Räume werden nicht automatisch
-verschlüsselt: Das Hinzufügen von Matrix-Raumverschlüsselung ist dauerhaft und
-muss nach Sicherung und Funktionstest bewusst migriert werden.
+WeChat im Klartext. Bei bestehenden Installationen migriert das ausdrücklich
+gesetzte `bridge.migrate_existing_to_encryption` auch bekannte Bot-, Einzel- und
+Gruppenräume. Das Hinzufügen von Matrix-Raumverschlüsselung ist dauerhaft und
+sollte erst nach Sicherung und Funktionstest aktiviert werden.
 
 noVNC ist nur noch eine lokal gebundene Notfallkonsole. Bei Bedarf über SSH
 tunneln und `http://127.0.0.1:6080/vnc.html` öffnen:

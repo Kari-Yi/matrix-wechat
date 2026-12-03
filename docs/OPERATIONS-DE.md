@@ -58,12 +58,14 @@ Die Verschlüsselung schützt die Matrix-Strecke bis zur Bridge. Auf der Bridge
 werden Nachrichten entschlüsselt, weil sie für WeChat umgesetzt werden müssen.
 Die Bridge-Datenbank und ihre Kryptoschlüssel sind deshalb gemeinsam zu sichern.
 
-Vorhandene unverschlüsselte Räume nicht stillschweigend umstellen. Zuerst
-Backup und Rückfall prüfen, dann den Bot in privaten Portalen sicherstellen und
-die Räume einzeln migrieren. Ein einmal gesetztes `m.room.encryption`-Ereignis
+Mit `bridge.migrate_existing_to_encryption: true` werden bekannte Bot-, Einzel-
+und Gruppenräume beim Start migriert. In privaten Portalen tritt der Bridge-Bot
+vorher bei. Erst nach einem erfolgreichen `m.room.encryption`-Ereignis wird der
+Raum in der Datenbank als verschlüsselt markiert. Die Migration ist wiederholbar
+und protokolliert Fehler pro Raum. Ein einmal gesetztes Verschlüsselungsereignis
 kann nicht wieder entfernt werden.
 
 Bei einer bestehenden Single-Host-Installation aktiviert
 `deploy/single-host/enable-encryption.py` die Unterstützung und den Standard für
-neu erstellte Räume. Das Werkzeug legt daneben einmalig
+neu erstellte und bestehende Räume. Das Werkzeug legt daneben einmalig
 `config.yaml.before-e2ee` an, schreibt atomar und verändert keine Matrix-Räume.

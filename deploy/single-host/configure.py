@@ -50,6 +50,7 @@ def configure(base, server_name, homeserver_url, appservice_url, owner):
             'bridge': {'hs_proxy': '', 'listen_address': '0.0.0.0:20002',
                 'listen_secret': secrets.token_hex(32),
                 'double_puppet_server_map': {server_name: homeserver_url},
+                'migrate_existing_to_encryption': True,
                 'encryption': {'allow': True, 'default': True,
                     'appservice': False, 'require': False},
                 'permissions': {owner: 'admin'}},

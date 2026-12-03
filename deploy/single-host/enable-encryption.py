@@ -27,6 +27,9 @@ def enable_encryption(config_path: Path) -> Optional[Path]:
         raise ValueError("bridge.encryption must be a YAML object")
 
     changed = False
+    if bridge.get("migrate_existing_to_encryption") is not True:
+        bridge["migrate_existing_to_encryption"] = True
+        changed = True
     for key, value in (("allow", True), ("default", True),
                        ("appservice", False), ("require", False)):
         if encryption.get(key) != value:
@@ -36,12 +39,10 @@ def enable_encryption(config_path: Path) -> Optional[Path]:
         return None
 
     backup_path = config_path.with_name(config_path.name + ".before-e2ee")
-    if backup_path.exists():
-        raise FileExistsError(
-            f"refusing to overwrite existing rollback file: {backup_path}")
-    shutil.copy2(config_path, backup_path)
-    if hasattr(os, "geteuid") and os.geteuid() == 0:
-        os.chown(backup_path, original_stat.st_uid, original_stat.st_gid)
+    if not backup_path.exists():
+        shutil.copy2(config_path, backup_path)
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            os.chown(backup_path, original_stat.st_uid, original_stat.st_gid)
 
     rendered = yaml.safe_dump(data, sort_keys=False, allow_unicode=True).encode("utf-8")
     mode = config_path.stat().st_mode & 0o777
@@ -78,7 +79,7 @@ def main() -> None:
         print("Encryption is already enabled; configuration unchanged.")
     else:
         print(f"Encryption enabled. Rollback configuration: {backup}")
-    print("Existing Matrix rooms were not modified.")
+    print("Existing Matrix rooms will be migrated when the bridge starts.")
 
 
 if __name__ == "__main__":

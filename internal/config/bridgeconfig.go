@@ -34,6 +34,7 @@ type BridgeConfig struct {
 	AllowRedaction bool `yaml:"allow_redaction"`
 
 	UserAvatarSync bool `yaml:"user_avatar_sync"`
+	MigrateExistingToEncryption bool `yaml:"migrate_existing_to_encryption"`
 
 	SyncDirectChatList    bool `yaml:"sync_direct_chat_list"`
 	DefaultBridgePresence bool `yaml:"default_bridge_presence"`
@@ -114,6 +115,9 @@ func (bc BridgeConfig) Validate() error {
 	}
 	if bc.Encryption.Require && !bc.Encryption.Allow {
 		return errors.New("bridge.encryption.require requires bridge.encryption.allow")
+	}
+	if bc.MigrateExistingToEncryption && (!bc.Encryption.Allow || !bc.Encryption.Default) {
+		return errors.New("bridge.migrate_existing_to_encryption requires bridge.encryption.allow and bridge.encryption.default")
 	}
 
 	_, hasWildcard := bc.Permissions["*"]
