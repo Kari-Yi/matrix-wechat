@@ -1411,10 +1411,6 @@ func (p *Portal) HandleMatrixMessage(sender *User, evt *event.Event) {
 		}
 	}
 
-	if evt.Type == event.EventSticker {
-		content.MsgType = event.MsgImage
-	}
-
 	msg := &wechat.Event{
 		ID:        string(evt.ID),
 		Timestamp: evt.Timestamp,
@@ -1468,12 +1464,12 @@ func (p *Portal) HandleMatrixMessage(sender *User, evt *event.Event) {
 			p.replyFailure(sender, evt, notice)
 			return
 		}
-		msg.Type = wechat.ToEventType(content.MsgType)
+		msg.Type = wechat.ToEventTypeForMatrix(evt.Type, content.MsgType)
 		blob := &wechat.BlobData{
 			Name:   name,
 			Binary: data,
 		}
-		if content.MsgType == event.MsgImage {
+		if msg.Type == wechat.EventPhoto {
 			msg.Data = []*wechat.BlobData{blob}
 		} else if content.MsgType == event.MsgAudio {
 			if binary, err := ogg2mp3(data); err != nil {

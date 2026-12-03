@@ -5,6 +5,7 @@ The expected behavior is pinned to the wcferry v39.5.2 API (WeChat
 and Wcf method semantics from clients/python/wcferry/client.py.
 """
 
+import base64
 import os
 import shutil
 import sys
@@ -192,6 +193,42 @@ class TestParsers(unittest.TestCase):
         self.assertEqual(http.call_args[0][0], "http://cdn/x?a=1&b=2")
         self.addCleanup(lambda: [os.remove(f) for f in (path, os.path.join(workdir, f"sticker_{msgid}.raw")) if os.path.exists(f)])
 
+    def test_fetch_emotion_uses_preview_when_full_asset_fails(self):
+        workdir = tempfile.gettempdir()
+        msgid = str(time.time_ns())[:12]
+        b = wc_backend.WcBackend(workdir=workdir, on_message=lambda e: None)
+        b._wcf = mock.MagicMock()
+        b._download_to = lambda *a, **k: False
+        webp = b"RIFF" + (12).to_bytes(4, "little") + b"WEBPVP8 " + b"preview"
+        msg = FakeMsg(
+            type=47, id=msgid, extra="",
+            content=('<msg><emoji cdnurl="https://cdn/full" '
+                     'thumburl="https://cdn/preview" /></msg>'))
+
+        def download(url):
+            if url.endswith("/full"):
+                raise OSError("full sticker unavailable")
+            return webp
+
+        with mock.patch.object(wc_backend, "_http_get", side_effect=download) as http:
+            path = b._fetch_emotion(msg)
+        self.assertTrue(path.endswith(".webp"))
+        self.assertEqual(
+            [call.args[0] for call in http.call_args_list],
+            ["https://cdn/full", "https://cdn/preview"])
+        with open(path, "rb") as handle:
+            self.assertEqual(handle.read(), webp)
+        self.addCleanup(lambda: [os.remove(f) for f in (
+            path, os.path.join(workdir, f"sticker_{msgid}.raw"))
+            if os.path.exists(f)])
+
+    def test_emoji_urls_accepts_bare_emoji_element(self):
+        self.assertEqual(
+            wc_backend._emoji_urls(
+                '<emoji cdnurl="https://cdn/full" thumburl="https://cdn/preview" />'),
+            ["https://cdn/full", "https://cdn/preview"],
+        )
+
     def test_media_types_defined(self):
         # The pump dispatches these to the media worker; a missing constant
         # used to crash the pump thread with a NameError.
@@ -303,6 +340,7 @@ class TestParsers(unittest.TestCase):
     def test_send_event_image_saves_blob(self):
         b = FakeBackend()
         b._wcf = mock.MagicMock()
+        b._wcf.send_image.return_value = 0
         ev = protocol.Event(id="1", timestamp=1,
                             from_user=protocol.User(id="wxid_me"),
                             chat=protocol.Chat(id="wxid_a"),
@@ -315,6 +353,56 @@ class TestParsers(unittest.TestCase):
         with open(path, "rb") as f:
             self.assertEqual(f.read(), b"PNG")
         os.remove(path)
+
+    def test_send_event_sticker_uses_native_operation(self):
+        b = FakeBackend()
+        b._wcf = mock.MagicMock()
+        b._wcf.send_emotion.return_value = 0
+        ev = protocol.Event(
+            id="1", timestamp=1, from_user=protocol.User(id="wxid_me"),
+            chat=protocol.Chat(id="wxid_a"), type=protocol.EVENT_STICKER,
+            data=protocol.BlobData(binary=b"GIF89a", name="sticker.gif"))
+
+        b.send_event(ev)
+
+        b.wcf.send_emotion.assert_called_once()
+        path = b.wcf.send_emotion.call_args[0][0]
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+
+    def test_send_event_reports_media_failure(self):
+        b = FakeBackend()
+        b._wcf = mock.MagicMock()
+        b._wcf.send_file.return_value = -1
+        ev = protocol.Event(
+            id="1", timestamp=1, from_user=protocol.User(id="wxid_me"),
+            chat=protocol.Chat(id="wxid_a"), type=protocol.EVENT_FILE,
+            data=protocol.BlobData(binary=b"file", name="file.bin"))
+
+        with self.assertRaisesRegex(RuntimeError, r"send_file failed.*-1"):
+            b.send_event(ev)
+        path = b.wcf.send_file.call_args[0][0]
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+
+    def test_send_event_video_and_file_use_file_operation(self):
+        for event_type, name in (
+                (protocol.EVENT_VIDEO, "clip.mp4"),
+                (protocol.EVENT_FILE, "document.pdf")):
+            with self.subTest(event_type=event_type):
+                b = FakeBackend()
+                b._wcf = mock.MagicMock()
+                b._wcf.send_file.return_value = 0
+                ev = protocol.Event(
+                    id="1", timestamp=1,
+                    from_user=protocol.User(id="wxid_me"),
+                    chat=protocol.Chat(id="wxid_a"), type=event_type,
+                    data=protocol.BlobData(binary=b"payload", name=name))
+
+                b.send_event(ev)
+
+                b.wcf.send_file.assert_called_once()
+                path = b.wcf.send_file.call_args[0][0]
+                self.assertEqual(os.path.basename(path), name)
+                self.addCleanup(lambda p=path: os.path.exists(p) and os.remove(p))
 
     def test_get_user_info_from_contacts(self):
         b = FakeBackend()
@@ -380,6 +468,23 @@ class TestParsers(unittest.TestCase):
         groups = b.get_group_list()
         self.assertEqual([g.id for g in groups], ["room@chatroom"])
 
+    def test_friend_list_includes_official_accounts(self):
+        b = FakeBackend()
+        b._wcf = mock.MagicMock()
+        b._wcf.get_contacts.return_value = [
+            {"wxid": "wxid_friend", "name": "Friend"},
+            {"wxid": "gh_official", "name": "Official service"},
+            {"wxid": "newsapp", "name": "Subscriptions"},
+            {"wxid": "room@chatroom", "name": "Room"},
+        ]
+
+        friends = b.get_friend_list()
+
+        self.assertEqual(
+            [(friend.id, friend.name) for friend in friends],
+            [("wxid_friend", "Friend"),
+             ("gh_official", "Official service")])
+
     def test_get_group_info_loads_avatar(self):
         b = FakeBackend()
         b._wcf = mock.MagicMock()
@@ -395,6 +500,24 @@ class TestParsers(unittest.TestCase):
 
         self.assertEqual(group.avatar, "https://example.test/room.jpg")
         self.assertEqual(group.members, ["wxid_x"])
+
+    def test_get_group_info_falls_back_to_cached_avatar(self):
+        b = FakeBackend()
+        b._wcf = mock.MagicMock()
+        b._wcf.get_contacts.return_value = [
+            {"wxid": "room@chatroom", "name": "Room"},
+        ]
+        b._wcf.get_chatroom_members.return_value = {"wxid_x": "X"}
+        image = b"\x89PNG\r\n\x1a\n" + b"group-avatar"
+        b._wcf.query_sql.side_effect = [[], [{"smallHeadBuf": image}]]
+
+        group = b.get_group_info("room@chatroom")
+
+        self.assertTrue(group.avatar.startswith("data:image/png;base64,"))
+        self.assertEqual(
+            base64.b64decode(group.avatar.split(",", 1)[1]), image)
+        self.assertEqual(
+            b._wcf.query_sql.call_args_list[1].args[0], "Misc.db")
 
 
 if __name__ == "__main__":

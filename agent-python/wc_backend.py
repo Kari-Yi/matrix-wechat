@@ -22,6 +22,7 @@ Important differences to the old ComWeChatRobot hook:
 
 from __future__ import annotations
 
+import base64
 import html
 import functools
 import logging
@@ -80,6 +81,7 @@ _REFERMSG_RE = re.compile(r"<refermsg>.*?<content>(.*?)</content>.*?</refermsg>"
 
 CONTACTS_CACHE_TTL = 60.0
 AVATAR_CACHE_TTL = 300.0
+MAX_EMBEDDED_AVATAR_BYTES = 1024 * 1024
 
 
 def _xml_child_text(xml: str, tag: str) -> str:
@@ -106,7 +108,27 @@ _XOR_MAGIC = [
 ]
 
 
-_EMOJI_CDN_RE = re.compile(r'<emoji[^>]*\bcdnurl="([^"]+)"', re.S)
+def _emoji_urls(xml: str) -> List[str]:
+    """Return full-size and preview sticker URLs in preference order."""
+    urls: List[str] = []
+    try:
+        root = ET.fromstring(xml.strip())
+        emoji = root if root.tag == "emoji" else root.find(".//emoji")
+        if emoji is not None:
+            for key in ("cdnurl", "thumburl"):
+                value = html.unescape((emoji.attrib.get(key) or "").strip())
+                if value and value not in urls:
+                    urls.append(value)
+    except ET.ParseError:
+        # Some hook versions return a fragment with non-XML prefixes. Keep a
+        # conservative attribute fallback for those payloads.
+        for key in ("cdnurl", "thumburl"):
+            match = re.search(rf'\b{key}\s*=\s*["\']([^"\']+)["\']', xml, re.S)
+            if match:
+                value = html.unescape(match.group(1).strip())
+                if value and value not in urls:
+                    urls.append(value)
+    return urls
 
 
 def _http_get(url: str, timeout: int = 15) -> bytes:
@@ -131,11 +153,13 @@ def _xor_decrypt(path: str, out_dir: str, tag: str) -> str:
     key = None
     ext = ""
     for k in range(256):
-        head = bytes(b ^ k for b in data[:8])
+        head = bytes(b ^ k for b in data[:12])
         for magic, candidate_ext in _XOR_MAGIC:
             if head.startswith(magic):
                 key, ext = k, candidate_ext
                 break
+        if key is None and head.startswith(b"RIFF") and head[8:12] == b"WEBP":
+            key, ext = k, "webp"
         if key is None and head[4:8] == b"ftyp":
             key, ext = k, "mp4"
         if key is not None:
@@ -370,6 +394,37 @@ class WcBackend:
         except Exception as exc:
             # Avatar support is optional on forks with a different DB schema.
             log.debug("failed to read avatar for %s: %s", wxid, exc)
+
+        # PC WeChat often has no URL row for chatroom composites. The rendered
+        # group image is still cached in Misc.db, so carry the small binary
+        # image through the existing JSON protocol as a data URI. The bridge
+        # decodes it before uploading it to Matrix.
+        if not url and wxid.endswith("@chatroom"):
+            sql = ("SELECT smallHeadBuf FROM ContactHeadImg1 "
+                   f"WHERE usrName = '{escaped}' LIMIT 1;")
+            try:
+                rows = self.wcf.query_sql("Misc.db", sql)
+                if rows:
+                    blob = rows[0].get("smallHeadBuf")
+                    if isinstance(blob, bytes) and 0 < len(blob) <= MAX_EMBEDDED_AVATAR_BYTES:
+                        if blob.startswith(b"\x89PNG\r\n\x1a\n"):
+                            mime = "image/png"
+                        elif blob.startswith(b"GIF87a") or blob.startswith(b"GIF89a"):
+                            mime = "image/gif"
+                        elif blob.startswith(b"RIFF") and blob[8:12] == b"WEBP":
+                            mime = "image/webp"
+                        elif blob.startswith(b"\xff\xd8\xff"):
+                            mime = "image/jpeg"
+                        else:
+                            mime = ""
+                            log.debug("cached group avatar has an unknown format for %s", wxid)
+                        if mime:
+                            encoded = base64.b64encode(blob).decode("ascii")
+                            url = f"data:{mime};base64,{encoded}"
+                    elif isinstance(blob, bytes) and len(blob) > MAX_EMBEDDED_AVATAR_BYTES:
+                        log.warning("ignoring oversized group avatar for %s", wxid)
+            except Exception as exc:
+                log.debug("failed to read cached group avatar for %s: %s", wxid, exc)
         self._avatars[wxid] = (str(url), now)
         return str(url)
 
@@ -384,18 +439,17 @@ class WcBackend:
         return None
 
     def get_friend_list(self) -> List[protocol.UserInfo]:
-        get_friends = getattr(self.wcf, "get_friends", None)
-        if callable(get_friends):
-            try:
-                contacts = get_friends()
-            except Exception:
-                contacts = self._get_contacts()
-        else:
-            contacts = self._get_contacts()
+        # wcferry's get_friends() intentionally removes gh_ official accounts.
+        # They are real Matrix portal candidates, so filter the full contact
+        # list ourselves and keep subscription services.
+        contacts = self._get_contacts()
+        system_contacts = {
+            "fmessage", "medianote", "floatbottle", "filehelper", "newsapp",
+        }
         out: List[protocol.UserInfo] = []
         for c in contacts:
             wxid = c.get("wxid", "")
-            if not wxid or wxid.endswith("@chatroom") or wxid.startswith("gh_"):
+            if not wxid or wxid.endswith("@chatroom") or wxid in system_contacts:
                 continue
             out.append(protocol.UserInfo(
                 id=wxid, name=c.get("name") or "",
@@ -441,15 +495,23 @@ class WcBackend:
                 raise RuntimeError(f"wcferry send_text failed (status {status})")
         elif event.type == protocol.EVENT_PHOTO:
             path = self._save_blob(event.data[0], "img")
-            self.wcf.send_image(path, target)
+            status = self.wcf.send_image(path, target)
+            self._require_send_ok(status, "send_image")
         elif event.type == protocol.EVENT_STICKER:
             path = self._save_blob(event.data, "emoji")
-            self.wcf.send_emotion(path, target)
+            status = self.wcf.send_emotion(path, target)
+            self._require_send_ok(status, "send_emotion")
         elif event.type in (protocol.EVENT_VIDEO, protocol.EVENT_FILE):
             path = self._save_blob(event.data, "file")
-            self.wcf.send_file(path, target)
+            status = self.wcf.send_file(path, target)
+            self._require_send_ok(status, "send_file")
         else:
             raise ValueError(f"cannot send event type {protocol.EVENT_NAMES.get(event.type, event.type)}")
+
+    @staticmethod
+    def _require_send_ok(status: int, operation: str) -> None:
+        if status != 0:
+            raise RuntimeError(f"wcferry {operation} failed (status {status})")
 
     def _save_blob(self, blob: protocol.BlobData, subdir: str) -> str:
         os.makedirs(os.path.join(self.workdir, subdir), exist_ok=True)
@@ -610,10 +672,10 @@ class WcBackend:
             log.info("media: xor-decrypt(sticker) id=%s -> %r", msgid, local)
             if local:
                 return local
-        # Stickers carry a cdnurl in their XML; the hook cannot download them.
-        m = _EMOJI_CDN_RE.search(self._xml_source(msg))
-        if m:
-            url = html.unescape(m.group(1))
+        # Stickers carry a public full-size URL and often a static preview.
+        # Try both: store stickers may restrict the full asset while leaving
+        # the preview available.
+        for url in _emoji_urls(self._xml_source(msg)):
             log.info("media: sticker cdnurl id=%s url=%s", msgid, url[:140])
             try:
                 data = _http_get(url)

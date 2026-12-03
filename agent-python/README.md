@@ -28,6 +28,8 @@ python -m unittest discover -s tests -v
 
 - One agent instance is intended for one Matrix user and one WeChat account.
 - Messages typed directly in the WeChat GUI are filtered with other self-echoes.
+- Incoming store stickers may fall back to their static preview when WeChat's
+  full-size CDN asset is unavailable.
 - Replies sent to WeChat fall back to text; outbound video falls back to a file.
 - Group administration and presence are not implemented.
 - WeChatFerry is version-specific and hook-based; upgrading either component

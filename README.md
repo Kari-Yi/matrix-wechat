@@ -10,8 +10,10 @@ on one x86_64 Linux host. It uses WeChat 3.9.12.51 with WeChatFerry 39.5.2.
 ## Capabilities
 
 - Matrix ↔ WeChat text
-- Matrix → WeChat images
-- WeChat → Matrix images, files and voice messages
+- Matrix → WeChat images, stickers, files and media fallbacks
+- WeChat → Matrix images, stickers, video, files, voice, replies, locations
+  and revocations
+- direct and group portals with synchronized names and avatars
 - Matrix bot login flow with QR codes and remembered-account confirmation
 - automatic first installation of WeChat in the persistent Wine volume
 - automatic agent reconnect after a bridge-only restart
@@ -20,6 +22,8 @@ on one x86_64 Linux host. It uses WeChat 3.9.12.51 with WeChatFerry 39.5.2.
 The Linux/Wine deployment has been exercised with text and media in both
 directions. See [`deploy/single-host/VALIDATION.md`](deploy/single-host/VALIDATION.md)
 for the exact evidence and remaining gaps.
+The detailed compatibility baseline is documented in
+[`docs/FEATURES.md`](docs/FEATURES.md).
 
 ## Architecture
 
@@ -85,6 +89,7 @@ downloads the pinned installer from the matching upstream release.
 
 - [`docs/OPERATIONS-EN.md`](docs/OPERATIONS-EN.md)
 - [`docs/OPERATIONS-DE.md`](docs/OPERATIONS-DE.md)
+- [`docs/FEATURES.md`](docs/FEATURES.md)
 - [`CONTRIBUTING.md`](CONTRIBUTING.md)
 - [`ROADMAP.md`](ROADMAP.md)
 

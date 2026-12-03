@@ -4,7 +4,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+
+	"maunium.net/go/mautrix/event"
 )
+
+func TestMatrixStickerKeepsNativeEventType(t *testing.T) {
+	if got := ToEventTypeForMatrix(event.EventSticker, event.MsgImage); got != EventSticker {
+		t.Fatalf("expected native sticker event, got %s", got)
+	}
+	if got := ToEventTypeForMatrix(event.EventMessage, event.MsgImage); got != EventPhoto {
+		t.Fatalf("expected regular photo event, got %s", got)
+	}
+}
 
 func TestMediaAcknowledgementWithoutPayload(t *testing.T) {
 	for _, eventType := range []EventType{EventPhoto, EventSticker, EventAudio, EventVideo, EventFile, EventLocation, EventApp} {

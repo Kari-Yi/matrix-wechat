@@ -72,9 +72,11 @@ class TestAgentMxidRouting(unittest.TestCase):
     def test_login_qr_returns_png(self):
         a = make_agent()
         a.backend = mock.Mock()
+        a.backend.is_login.return_value = False
         a.backend.get_login_qr.return_value = "https://weixin.qq.com/x/example"
         png = b"\x89PNG\r\n\x1a\nqr"
-        with mock.patch.object(agent, "render_qr_png", return_value=png) as render:
+        with mock.patch.object(agent, "try_resume_saved_login", return_value=False), \
+             mock.patch.object(agent, "render_qr_png", return_value=png) as render:
             resp = a.process_request("@admin:wechat.test", protocol.Request(type=protocol.REQ_LOGIN_QR))
         render.assert_called_once_with("https://weixin.qq.com/x/example")
         self.assertEqual(resp.data, png)
@@ -83,6 +85,7 @@ class TestAgentMxidRouting(unittest.TestCase):
     def test_login_qr_captures_visible_window_when_payload_is_missing(self):
         a = make_agent()
         a.backend = mock.Mock()
+        a.backend.is_login.return_value = False
         a.backend.get_login_qr.return_value = ""
         png = b"\x89PNG\r\n\x1a\nwindow"
         with mock.patch.object(agent, "try_resume_saved_login", return_value=False), \
@@ -96,7 +99,7 @@ class TestAgentMxidRouting(unittest.TestCase):
         a = make_agent()
         a.backend = mock.Mock()
         a.backend.get_login_qr.return_value = ""
-        a.backend.is_login.return_value = True
+        a.backend.is_login.side_effect = [False, True]
         with mock.patch.object(agent, "try_resume_saved_login", return_value=True) as resume:
             resp = a.process_request("@admin:wechat.test", protocol.Request(type=protocol.REQ_LOGIN_QR))
         resume.assert_called_once_with()
@@ -109,10 +112,21 @@ class TestAgentMxidRouting(unittest.TestCase):
         a.backend.get_login_qr.return_value = ""
         a.backend.is_login.return_value = False
         with mock.patch.object(agent, "try_resume_saved_login", return_value=True), \
-             mock.patch.object(agent.time, "monotonic", side_effect=[0, 16]):
+             mock.patch.object(agent.time, "monotonic", side_effect=[0, 31]):
             resp = a.process_request("@admin:wechat.test", protocol.Request(type=protocol.REQ_LOGIN_QR))
         self.assertEqual(resp.error.code, "LOGIN_CONFIRMATION_REQUIRED")
         self.assertIn("Confirm the login on your phone", resp.error.message)
+
+    def test_login_qr_returns_immediately_when_already_logged_in(self):
+        a = make_agent()
+        a.backend = mock.Mock()
+        a.backend.is_login.return_value = True
+
+        resp = a.process_request(
+            "@admin:wechat.test", protocol.Request(type=protocol.REQ_LOGIN_QR))
+
+        self.assertEqual(resp.data, b"")
+        a.backend.get_login_qr.assert_not_called()
 
     def test_capture_wechat_login_png_uses_window_rectangle(self):
         png_bytes = b"\x89PNG\r\n\x1a\n" + b"x" * 1000

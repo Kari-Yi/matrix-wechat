@@ -2,6 +2,16 @@ package wechat
 
 import "maunium.net/go/mautrix/event"
 
+// ToEventTypeForMatrix preserves the Matrix event type where the message
+// content type is ambiguous. Matrix stickers use m.image content, but WeChat
+// has a distinct native sticker send operation.
+func ToEventTypeForMatrix(eventType event.Type, messageType event.MessageType) EventType {
+	if eventType == event.EventSticker {
+		return EventSticker
+	}
+	return ToEventType(messageType)
+}
+
 func ToEventType(t event.MessageType) EventType {
 	switch t {
 	case event.MsgText:

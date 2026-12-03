@@ -219,12 +219,11 @@ class Agent:
         if t == protocol.REQ_DISCONNECT:
             return protocol.Response(type=t)
         if t == protocol.REQ_LOGIN_QR:
-            payload = b.get_login_qr()
-            if payload:
-                return protocol.Response(type=t, data=render_qr_png(payload))
+            if b.is_login():
+                return protocol.Response(type=t, data=b"")
             if try_resume_saved_login():
                 log.info("confirmed the remembered WeChat account; waiting for login")
-                deadline = time.monotonic() + 15
+                deadline = time.monotonic() + 30
                 while time.monotonic() < deadline:
                     if b.is_login():
                         log.info("remembered WeChat account logged in")
@@ -234,6 +233,9 @@ class Agent:
                     code="LOGIN_CONFIRMATION_REQUIRED",
                     message=("Saved WeChat account detected and the local login button was pressed. "
                              "Confirm the login on your phone, then use `login` again.")))
+            payload = b.get_login_qr()
+            if payload:
+                return protocol.Response(type=t, data=render_qr_png(payload))
             log.info("WeChatFerry returned no QR URL; capturing the visible login window")
             return protocol.Response(type=t, data=capture_wechat_login_png())
         if t == protocol.REQ_IS_LOGIN:

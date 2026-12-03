@@ -14,14 +14,12 @@
 - Matrix → WeChat text and PNG delivery
 - WeChat → Matrix text, JPEG, PDF and voice delivery
 - downloaded Matrix media had the expected MIME types and file signatures
+- the unattended first installation reached the Matrix QR-login flow
+- QR login and remembered-account phone confirmation completed successfully
+- new and existing bridge rooms were enabled for end-to-bridge encryption
+- contact and group names and avatars synchronized to existing portals
 - a bridge-only restart reconnected automatically and passed a fresh round trip
 - bridge database online backup and isolated SQLite restore passed integrity checks
-
-## Candidate checks
-
-The Matrix QR-login path and silent first installation have automated coverage
-and must pass a fresh production login before being marked live-verified. noVNC
-remains available as a recovery path during that acceptance test.
 
 ## Remaining operational checks
 
@@ -29,6 +27,7 @@ remains available as a recovery path during that acceptance test.
 - repeat login and message tests after a cold host restart
 - monitor peak memory and disk growth over extended operation
 - broaden group, mention, revoke and double-puppeting coverage
+- live-test full-size and preview fallback handling for incoming stickers
 
 The deployment is intended for controlled use with one Matrix owner and one
 dedicated WeChat account. Keep a rollback path and do not treat automated checks
