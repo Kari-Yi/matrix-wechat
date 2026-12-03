@@ -1,5 +1,7 @@
 # matrix-wechat
 
+**[English](README.md) · [Deutsch](README.de.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md)**
+
 A maintained Matrix–WeChat puppeting bridge based on
 [mautrix-go](https://github.com/mautrix/go) and
 [WeChatFerry](https://github.com/lich0821/WeChatFerry).

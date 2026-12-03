@@ -1,5 +1,7 @@
 # Contributing
 
+**[English](CONTRIBUTING.md) · [Deutsch](CONTRIBUTING.de.md) · [简体中文](CONTRIBUTING.zh-CN.md) · [繁體中文](CONTRIBUTING.zh-TW.md)**
+
 This repository is a maintained fork of
 [`duo/matrix-wechat`](https://github.com/duo/matrix-wechat).
 

@@ -1,5 +1,7 @@
 # WeChatFerry agent
 
+**[English](README.md) · [Deutsch](README.de.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md)**
+
 This Python agent connects the Go bridge to WeChatFerry 39.5.2 and WeChat
 3.9.12.51. It replaces the obsolete ComWeChatRobot agent used by the original
 project.

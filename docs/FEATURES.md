@@ -1,5 +1,7 @@
 # Feature support
 
+**[English](FEATURES.md) · [Deutsch](FEATURES-DE.md) · [简体中文](FEATURES-ZH-CN.md) · [繁體中文](FEATURES-ZH-TW.md)**
+
 This matrix separates implemented behavior from live validation. It also keeps
 the feature baseline of the original ComWeChatRobot-based bridge visible while
 the supported agent uses WeChatFerry.
@@ -37,13 +39,15 @@ but non-native representation.
 | Location | implemented | Coordinates and labels are mapped to Matrix location content. |
 | Revoke | implemented | Redacts the matching Matrix event when redaction is enabled. |
 | Direct and group chats | implemented | Both portal types are supported. |
-| Contact and group metadata | verified | Names and avatars are synchronized, including cached group avatars. |
+| User metadata | verified | Contact names and avatars are synchronized. |
+| Group metadata | verified | Names and avatars are synchronized, including cached group avatars. Group notices update the Matrix room topic. |
 
 ## Session and Matrix integration
 
 | Capability | Status | Notes |
 |---|---|---|
 | QR login | verified | Also handles remembered-account phone confirmation. |
+| Automatic portal creation | implemented | Incoming private and group messages create their Matrix portal on demand. |
 | End-to-bridge encryption | verified | Enabled for new portals; existing bridge rooms can be migrated. |
 | Double puppeting | implemented | Retained from the upstream bridge; current-Synapse live validation is pending. |
 | Background contact/group sync | verified | Existing portal metadata can be refreshed explicitly. |
