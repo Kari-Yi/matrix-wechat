@@ -143,6 +143,11 @@ func (p *Puppet) updatePortalAvatar() {
 
 func (p *Puppet) updatePortalName() {
 	p.updatePortalMeta(func(portal *Portal) {
+		// The database flag can be stale when a room was created before DM
+		// metadata was enabled or its state was changed independently. This
+		// method is only called after a puppet name change or an explicit forced
+		// contact sync, so make sure the Matrix room state is actually resent.
+		portal.NameSet = false
 		portal.UpdateName(p.Displayname, types.EmptyUID, true)
 	})
 }
