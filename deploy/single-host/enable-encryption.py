@@ -13,6 +13,7 @@ import yaml
 
 def enable_encryption(config_path: Path) -> Optional[Path]:
     config_path = config_path.resolve()
+    original_stat = config_path.stat()
     original = config_path.read_bytes()
     data = yaml.safe_load(original.decode("utf-8-sig"))
     if not isinstance(data, dict):
@@ -39,6 +40,8 @@ def enable_encryption(config_path: Path) -> Optional[Path]:
         raise FileExistsError(
             f"refusing to overwrite existing rollback file: {backup_path}")
     shutil.copy2(config_path, backup_path)
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        os.chown(backup_path, original_stat.st_uid, original_stat.st_gid)
 
     rendered = yaml.safe_dump(data, sort_keys=False, allow_unicode=True).encode("utf-8")
     mode = config_path.stat().st_mode & 0o777
@@ -52,6 +55,8 @@ def enable_encryption(config_path: Path) -> Optional[Path]:
             temp.flush()
             os.fsync(temp.fileno())
         os.chmod(temp_name, mode)
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            os.chown(temp_name, original_stat.st_uid, original_stat.st_gid)
         os.replace(temp_name, config_path)
     except Exception:
         if temp_name:

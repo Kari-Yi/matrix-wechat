@@ -87,6 +87,8 @@ class ConfigurationTests(unittest.TestCase):
             backup = enable_encryption(path)
 
             self.assertEqual(backup.read_bytes(), original)
+            self.assertEqual(path.stat().st_uid, backup.stat().st_uid)
+            self.assertEqual(path.stat().st_gid, backup.stat().st_gid)
             migrated = yaml.safe_load(path.read_text())
             self.assertEqual(migrated['bridge']['listen_secret'], 'keep-me')
             self.assertEqual(migrated['bridge']['encryption'], {
