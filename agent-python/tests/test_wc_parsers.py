@@ -5,6 +5,7 @@ The expected behavior is pinned to the wcferry v39.5.2 API (WeChat
 and Wcf method semantics from clients/python/wcferry/client.py.
 """
 
+import base64
 import os
 import shutil
 import sys
@@ -395,6 +396,24 @@ class TestParsers(unittest.TestCase):
 
         self.assertEqual(group.avatar, "https://example.test/room.jpg")
         self.assertEqual(group.members, ["wxid_x"])
+
+    def test_get_group_info_falls_back_to_cached_avatar(self):
+        b = FakeBackend()
+        b._wcf = mock.MagicMock()
+        b._wcf.get_contacts.return_value = [
+            {"wxid": "room@chatroom", "name": "Room"},
+        ]
+        b._wcf.get_chatroom_members.return_value = {"wxid_x": "X"}
+        image = b"\x89PNG\r\n\x1a\n" + b"group-avatar"
+        b._wcf.query_sql.side_effect = [[], [{"smallHeadBuf": image}]]
+
+        group = b.get_group_info("room@chatroom")
+
+        self.assertTrue(group.avatar.startswith("data:image/png;base64,"))
+        self.assertEqual(
+            base64.b64decode(group.avatar.split(",", 1)[1]), image)
+        self.assertEqual(
+            b._wcf.query_sql.call_args_list[1].args[0], "Misc.db")
 
 
 if __name__ == "__main__":

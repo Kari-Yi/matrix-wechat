@@ -22,6 +22,7 @@ Important differences to the old ComWeChatRobot hook:
 
 from __future__ import annotations
 
+import base64
 import html
 import functools
 import logging
@@ -80,6 +81,7 @@ _REFERMSG_RE = re.compile(r"<refermsg>.*?<content>(.*?)</content>.*?</refermsg>"
 
 CONTACTS_CACHE_TTL = 60.0
 AVATAR_CACHE_TTL = 300.0
+MAX_EMBEDDED_AVATAR_BYTES = 1024 * 1024
 
 
 def _xml_child_text(xml: str, tag: str) -> str:
@@ -370,6 +372,37 @@ class WcBackend:
         except Exception as exc:
             # Avatar support is optional on forks with a different DB schema.
             log.debug("failed to read avatar for %s: %s", wxid, exc)
+
+        # PC WeChat often has no URL row for chatroom composites. The rendered
+        # group image is still cached in Misc.db, so carry the small binary
+        # image through the existing JSON protocol as a data URI. The bridge
+        # decodes it before uploading it to Matrix.
+        if not url and wxid.endswith("@chatroom"):
+            sql = ("SELECT smallHeadBuf FROM ContactHeadImg1 "
+                   f"WHERE usrName = '{escaped}' LIMIT 1;")
+            try:
+                rows = self.wcf.query_sql("Misc.db", sql)
+                if rows:
+                    blob = rows[0].get("smallHeadBuf")
+                    if isinstance(blob, bytes) and 0 < len(blob) <= MAX_EMBEDDED_AVATAR_BYTES:
+                        if blob.startswith(b"\x89PNG\r\n\x1a\n"):
+                            mime = "image/png"
+                        elif blob.startswith(b"GIF87a") or blob.startswith(b"GIF89a"):
+                            mime = "image/gif"
+                        elif blob.startswith(b"RIFF") and blob[8:12] == b"WEBP":
+                            mime = "image/webp"
+                        elif blob.startswith(b"\xff\xd8\xff"):
+                            mime = "image/jpeg"
+                        else:
+                            mime = ""
+                            log.debug("cached group avatar has an unknown format for %s", wxid)
+                        if mime:
+                            encoded = base64.b64encode(blob).decode("ascii")
+                            url = f"data:{mime};base64,{encoded}"
+                    elif isinstance(blob, bytes) and len(blob) > MAX_EMBEDDED_AVATAR_BYTES:
+                        log.warning("ignoring oversized group avatar for %s", wxid)
+            except Exception as exc:
+                log.debug("failed to read cached group avatar for %s: %s", wxid, exc)
         self._avatars[wxid] = (str(url), now)
         return str(url)
 

@@ -2,9 +2,11 @@ package internal
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -327,7 +329,7 @@ func (br *WechatBridge) NewPuppet(dbPuppet *database.Puppet) *Puppet {
 }
 
 func reuploadAvatar(intent *appservice.IntentAPI, url string) (id.ContentURI, error) {
-	data, err := GetBytes(url)
+	data, err := getAvatarBytes(url)
 	if err != nil {
 		return id.ContentURI{}, fmt.Errorf("failed to download avatar: %w", err)
 	}
@@ -339,4 +341,25 @@ func reuploadAvatar(intent *appservice.IntentAPI, url string) (id.ContentURI, er
 	}
 
 	return resp.ContentURI, nil
+}
+
+func getAvatarBytes(source string) ([]byte, error) {
+	if !strings.HasPrefix(source, "data:") {
+		return GetBytes(source)
+	}
+
+	separator := strings.IndexByte(source, ',')
+	if separator < 0 || !strings.HasSuffix(source[:separator], ";base64") {
+		return nil, fmt.Errorf("unsupported avatar data URI")
+	}
+	const maxEncodedAvatarSize = 2 * 1024 * 1024
+	encoded := source[separator+1:]
+	if len(encoded) > maxEncodedAvatarSize {
+		return nil, fmt.Errorf("embedded avatar is too large")
+	}
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, fmt.Errorf("invalid embedded avatar: %w", err)
+	}
+	return data, nil
 }
