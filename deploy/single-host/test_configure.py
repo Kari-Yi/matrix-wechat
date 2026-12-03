@@ -112,7 +112,9 @@ class ConfigurationTests(unittest.TestCase):
                 '    appservice: false\n'
                 '    require: false\n')
 
-            self.assertEqual(enable_encryption(path), backup)
+            returned_backup = enable_encryption(path)
+            self.assertIsNotNone(returned_backup)
+            self.assertTrue(returned_backup.samefile(backup))
             self.assertEqual(backup.read_bytes(), b'original rollback\n')
             migrated = yaml.safe_load(path.read_text())
             self.assertIs(migrated['bridge']['migrate_existing_to_encryption'], True)
