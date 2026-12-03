@@ -284,6 +284,7 @@ func (u *User) GetManagementRoom() id.RoomID {
 		resp, err := u.bridge.Bot.CreateRoom(context.TODO(), &mautrix.ReqCreateRoom{
 			Topic:           "WeChat bridge notices",
 			IsDirect:        true,
+			InitialState:    managementRoomInitialState(u.bridge),
 			CreationContent: creationContent,
 		})
 		if err != nil {
@@ -294,6 +295,18 @@ func (u *User) GetManagementRoom() id.RoomID {
 	}
 
 	return u.ManagementRoom
+}
+
+func managementRoomInitialState(br *WechatBridge) []*event.Event {
+	if !br.Config.Bridge.Encryption.Default {
+		return nil
+	}
+	return []*event.Event{{
+		Type: event.StateEncryption,
+		Content: event.Content{
+			Parsed: getEncryptionEventContent(br),
+		},
+	}}
 }
 
 func (u *User) SetManagementRoom(roomID id.RoomID) {

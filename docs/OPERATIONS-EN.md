@@ -46,3 +46,22 @@ an isolated host.
 - keep WCF, agent WebSocket, VNC and noVNC off public networks;
 - protect appservice tokens, agent secrets and Wine data;
 - use a dedicated WeChat account and avoid bulk messaging.
+
+## Matrix encryption
+
+For new portal and management rooms, `bridge.encryption.allow` and
+`bridge.encryption.default` must be enabled together. Configuration is rejected
+when `default` or `require` is set without `allow`.
+
+Encryption protects the Matrix leg up to the bridge. The bridge decrypts
+messages because they must be translated for WeChat, so back up the bridge
+database together with its crypto keys.
+
+Do not silently convert existing unencrypted rooms. Verify backup and rollback
+first, ensure the bot is present in private portals, and migrate rooms one at a
+time. An `m.room.encryption` state event cannot be removed once set.
+
+For an existing single-host installation,
+`deploy/single-host/enable-encryption.py` enables support and the default for
+new rooms. It creates a one-time `config.yaml.before-e2ee` rollback copy, writes
+atomically and does not modify any Matrix room.

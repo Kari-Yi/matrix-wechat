@@ -50,6 +50,8 @@ def configure(base, server_name, homeserver_url, appservice_url, owner):
             'bridge': {'hs_proxy': '', 'listen_address': '0.0.0.0:20002',
                 'listen_secret': secrets.token_hex(32),
                 'double_puppet_server_map': {server_name: homeserver_url},
+                'encryption': {'allow': True, 'default': True,
+                    'appservice': False, 'require': False},
                 'permissions': {owner: 'admin'}},
             'logging': {'min_level': 'info', 'writers': [{'type': 'stdout', 'format': 'json'}]}}
         bridge_file.write_text(yaml.safe_dump(bridge), encoding='utf-8')

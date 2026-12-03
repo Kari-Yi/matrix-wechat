@@ -1,8 +1,15 @@
 import tempfile
 import unittest
+import importlib.util
 from pathlib import Path
 import yaml
 from configure import configure
+
+_migration_spec = importlib.util.spec_from_file_location(
+    'enable_encryption', Path(__file__).with_name('enable-encryption.py'))
+_migration = importlib.util.module_from_spec(_migration_spec)
+_migration_spec.loader.exec_module(_migration)
+enable_encryption = _migration.enable_encryption
 
 class ConfigurationTests(unittest.TestCase):
     def test_repeated_setup_keeps_credentials_and_rejects_conflict(self):
@@ -17,6 +24,10 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual(bridge['bridge']['listen_secret'], agent['bridge']['secret'])
             self.assertEqual(agent['bridge']['addr'], 'ws://matrix-wechat:20002')
             self.assertEqual(bridge['bridge']['permissions'], {'@owner:example.org':'admin'})
+            self.assertEqual(bridge['bridge']['encryption'], {
+                'allow': True, 'default': True,
+                'appservice': False, 'require': False,
+            })
             self.assertEqual((Path(tmp)/'.env').read_text(), 'APPSERVICE_BIND_IP=192.0.2.10\n')
             self.assertFalse((Path(tmp)/'data/synapse').exists())
             with self.assertRaises(ValueError):
@@ -66,6 +77,23 @@ class ConfigurationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):
                 configure(tmp, 'example.org', 'https://matrix.example.org', 'https://bridge.example.org', '@a:example.org')
+
+    def test_existing_config_encryption_migration_is_atomic_and_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'config.yaml'
+            original = b'bridge:\n  listen_secret: keep-me\n'
+            path.write_bytes(original)
+
+            backup = enable_encryption(path)
+
+            self.assertEqual(backup.read_bytes(), original)
+            migrated = yaml.safe_load(path.read_text())
+            self.assertEqual(migrated['bridge']['listen_secret'], 'keep-me')
+            self.assertEqual(migrated['bridge']['encryption'], {
+                'allow': True, 'default': True,
+                'appservice': False, 'require': False,
+            })
+            self.assertIsNone(enable_encryption(path))
 
 if __name__ == '__main__':
     unittest.main()

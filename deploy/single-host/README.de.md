@@ -50,6 +50,13 @@ der Bot fordert bei Bedarf zur Bestätigung am Handy auf. Nur bei einer frischen
 Sitzung den vom Bot gesendeten QR-Code scannen. Danach `!wechat ping` sowie Text
 und Medien in beide Richtungen prüfen.
 
+Neue Installationen aktivieren Matrix-Ende-zu-Bridge-Verschlüsselung für neu
+erstellte WeChat-Chats und Boträume. Die Bridge ist dabei der Endpunkt der
+Matrix-Verschlüsselung und verarbeitet Nachrichten für die Weiterleitung an
+WeChat im Klartext. Bereits vorhandene Räume werden nicht automatisch
+verschlüsselt: Das Hinzufügen von Matrix-Raumverschlüsselung ist dauerhaft und
+muss nach Sicherung und Funktionstest bewusst migriert werden.
+
 noVNC ist nur noch eine lokal gebundene Notfallkonsole. Bei Bedarf über SSH
 tunneln und `http://127.0.0.1:6080/vnc.html` öffnen:
 

@@ -109,6 +109,13 @@ func boolToInt(val bool) int {
 }
 
 func (bc BridgeConfig) Validate() error {
+	if bc.Encryption.Default && !bc.Encryption.Allow {
+		return errors.New("bridge.encryption.default requires bridge.encryption.allow")
+	}
+	if bc.Encryption.Require && !bc.Encryption.Allow {
+		return errors.New("bridge.encryption.require requires bridge.encryption.allow")
+	}
+
 	_, hasWildcard := bc.Permissions["*"]
 	_, hasExampleDomain := bc.Permissions["example.com"]
 	_, hasExampleUser := bc.Permissions["@admin:example.com"]

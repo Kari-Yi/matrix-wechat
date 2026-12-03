@@ -47,3 +47,23 @@ einem isolierten Host testen.
 - WCF, Agent-WebSocket, VNC und noVNC nicht öffentlich freigeben;
 - Appservice-Tokens, Agent-Secrets und Wine-Daten schützen;
 - eigenes WeChat-Konto verwenden und Massennachrichten vermeiden.
+
+## Matrix-Verschlüsselung
+
+Für neue Portal- und Boträume müssen `bridge.encryption.allow` und
+`bridge.encryption.default` gemeinsam aktiviert sein. Die Konfiguration wird
+abgelehnt, wenn `default` oder `require` ohne `allow` gesetzt ist.
+
+Die Verschlüsselung schützt die Matrix-Strecke bis zur Bridge. Auf der Bridge
+werden Nachrichten entschlüsselt, weil sie für WeChat umgesetzt werden müssen.
+Die Bridge-Datenbank und ihre Kryptoschlüssel sind deshalb gemeinsam zu sichern.
+
+Vorhandene unverschlüsselte Räume nicht stillschweigend umstellen. Zuerst
+Backup und Rückfall prüfen, dann den Bot in privaten Portalen sicherstellen und
+die Räume einzeln migrieren. Ein einmal gesetztes `m.room.encryption`-Ereignis
+kann nicht wieder entfernt werden.
+
+Bei einer bestehenden Single-Host-Installation aktiviert
+`deploy/single-host/enable-encryption.py` die Unterstützung und den Standard für
+neu erstellte Räume. Das Werkzeug legt daneben einmalig
+`config.yaml.before-e2ee` an, schreibt atomar und verändert keine Matrix-Räume.
