@@ -1,5 +1,7 @@
 # Operations
 
+**[English](OPERATIONS-EN.md) · [Deutsch](OPERATIONS-DE.md) · [简体中文](OPERATIONS-ZH-CN.md) · [繁體中文](OPERATIONS-ZH-TW.md)**
+
 ## Health
 
 1. Check that both containers are running without restart loops.

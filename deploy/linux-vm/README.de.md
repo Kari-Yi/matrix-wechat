@@ -1,6 +1,6 @@
 # Linux-VM: Synapse + matrix-wechat-Stack
 
-**[English](README.md) · [Deutsch](README.de.md)**
+**[English](README.md) · [Deutsch](README.de.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md)**
 
 Test-/Deployment-Umgebung für die Bridge (Docker Compose: Synapse + Bridge).
 Dieser Ordner wird zusammen mit dem Bridge-Repo auf die VM kopiert.

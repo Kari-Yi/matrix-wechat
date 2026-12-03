@@ -1,5 +1,7 @@
 # Release notes
 
+**[English](RELEASE-NOTES-EN.md) · [Deutsch](RELEASE-NOTES-DE.md) · [简体中文](RELEASE-NOTES-ZH-CN.md) · [繁體中文](RELEASE-NOTES-ZH-TW.md)**
+
 ## Current development state
 
 - modernized the Go bridge for current Synapse and mautrix-go

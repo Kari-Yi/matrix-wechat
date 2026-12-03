@@ -1,0 +1,63 @@
+# 运维
+
+**[English](OPERATIONS-EN.md) · [Deutsch](OPERATIONS-DE.md) · [简体中文](OPERATIONS-ZH-CN.md) · [繁體中文](OPERATIONS-ZH-TW.md)**
+
+## 健康检查
+
+1. 确认两个容器均在运行且没有重启循环。
+2. 检查近期日志中的 WebSocket、WCF 或登录错误。
+3. 在机器人房间执行 `!wechat ping`。
+4. 重启后，各发送一条双向测试消息。
+
+进程正在运行并不能证明微信会话或接收通道正常。
+
+```sh
+docker compose ps
+docker compose logs --tail=100 matrix-wechat agent
+docker inspect -f 'status={{.State.Status}} restarts={{.RestartCount}}' CONTAINER
+```
+
+## 恢复登录
+
+若微信已退出，执行 `!wechat login`。代理会恢复已记住的账号，并在需要时提示
+用户在手机上确认。新会话会在 Matrix 中收到二维码。仅当自动流程失败或客户端
+需要手动恢复时，才使用只绑定到回环地址的 noVNC 控制台。
+
+## 更新与回滚
+
+1. 备份当前状态并记录正在运行的镜像 ID。
+2. 执行自动化测试和隔离集成测试。
+3. 构建候选镜像，不删除当前卷。
+4. 每次只替换一个服务。
+5. 验证登录、文本、媒体和持久化；失败时回滚。
+
+不要单独升级微信或 WeChatFerry。
+
+## 备份
+
+停止两个容器，并备份 `data/bridge`、`data/agent`、`agent-config.yaml` 和命名的
+Wine 卷。备份包含令牌、消息和账号数据，应加密、限制访问，并在隔离主机上测试恢复。
+
+## 安全
+
+- 将 Appservice 端口限制到 homeserver 网络；
+- 不要将 WCF、代理 WebSocket、VNC 或 noVNC 暴露到公共网络；
+- 保护 Appservice 令牌、代理密钥和 Wine 数据；
+- 使用专用微信账号并避免批量消息。
+
+## Matrix 加密
+
+新门户和管理房间必须同时启用 `bridge.encryption.allow` 与
+`bridge.encryption.default`。若在未启用 `allow` 时设置 `default` 或 `require`，
+配置会被拒绝。
+
+加密只保护 Matrix 到桥接端这一段。桥接必须解密消息才能转换并发送到微信，因此
+应将桥接数据库与其加密密钥一起备份。
+
+设置 `bridge.migrate_existing_to_encryption: true` 后，已知的管理、私聊和群聊房间
+会在启动时迁移。桥接机器人会先加入私有门户。只有成功设置加密状态后，数据库才会
+将房间标记为已加密。迁移可重复执行，并按房间记录失败。加密状态事件一旦设置便无法移除。
+
+对于现有单机安装，`deploy/single-host/enable-encryption.py` 会启用加密支持，并将其
+设为新旧房间的默认值。工具会一次性创建 `config.yaml.before-e2ee` 回滚副本，并以
+原子方式写入。

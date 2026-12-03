@@ -1,5 +1,7 @@
 # Validation
 
+**[English](VALIDATION.md) · [Deutsch](VALIDATION.de.md) · [简体中文](VALIDATION.zh-CN.md) · [繁體中文](VALIDATION.zh-TW.md)**
+
 ## Automated checks
 
 - the full Go suite passes with `-tags goolm`

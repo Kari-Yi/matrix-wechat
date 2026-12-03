@@ -1,5 +1,7 @@
 # Linux single-host deployment
 
+**[English](README.md) · [Deutsch](README.de.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md)**
+
 This deployment runs the Matrix appservice and the Wine-based WeChat agent on
 one x86_64 Linux host. It uses an existing Matrix homeserver.
 

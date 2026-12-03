@@ -1,5 +1,7 @@
 # Versionshinweise
 
+**[English](RELEASE-NOTES-EN.md) · [Deutsch](RELEASE-NOTES-DE.md) · [简体中文](RELEASE-NOTES-ZH-CN.md) · [繁體中文](RELEASE-NOTES-ZH-TW.md)**
+
 ## Aktueller Entwicklungsstand
 
 - Go-Bridge für aktuelles Synapse- und mautrix-go-Verhalten modernisiert
