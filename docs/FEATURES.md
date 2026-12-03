@@ -40,7 +40,7 @@ but non-native representation.
 | Revoke | implemented | Redacts the matching Matrix event when redaction is enabled. |
 | Direct and group chats | implemented | Both portal types are supported. |
 | User metadata | verified | Contact names and avatars are synchronized. |
-| Group metadata | verified | Names and avatars are synchronized, including cached group avatars. Group notices update the Matrix room topic. |
+| Group metadata | implemented | Names and avatars are synchronized, including cached group avatars. The stored group announcement is used for a new room topic and later notice events update it. Names and avatars were live-tested; initial announcement import is covered by unit tests but still needs a production round trip. |
 
 ## Session and Matrix integration
 

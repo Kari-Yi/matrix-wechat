@@ -492,14 +492,21 @@ class TestParsers(unittest.TestCase):
             {"wxid": "room@chatroom", "name": "Room"},
         ]
         b._wcf.get_chatroom_members.return_value = {"wxid_x": "X"}
-        b._wcf.query_sql.return_value = [{
-            "bigHeadImgUrl": "https://example.test/room.jpg",
-        }]
+        b._wcf.query_sql.side_effect = [
+            [{"Announcement": "Maintenance tonight"}],
+            [{"bigHeadImgUrl": "https://example.test/room.jpg"}],
+        ]
 
         group = b.get_group_info("room@chatroom")
 
         self.assertEqual(group.avatar, "https://example.test/room.jpg")
+        self.assertEqual(group.notice, "Maintenance tonight")
         self.assertEqual(group.members, ["wxid_x"])
+        self.assertEqual(
+            b._wcf.query_sql.call_args_list[0].args,
+            ("MicroMsg.db",
+             "SELECT Announcement FROM ChatRoomInfo "
+             "WHERE ChatRoomName = 'room@chatroom' LIMIT 1;"))
 
     def test_get_group_info_falls_back_to_cached_avatar(self):
         b = FakeBackend()
@@ -509,7 +516,9 @@ class TestParsers(unittest.TestCase):
         ]
         b._wcf.get_chatroom_members.return_value = {"wxid_x": "X"}
         image = b"\x89PNG\r\n\x1a\n" + b"group-avatar"
-        b._wcf.query_sql.side_effect = [[], [{"smallHeadBuf": image}]]
+        b._wcf.query_sql.side_effect = [
+            [], [], [{"smallHeadBuf": image}],
+        ]
 
         group = b.get_group_info("room@chatroom")
 
@@ -517,7 +526,22 @@ class TestParsers(unittest.TestCase):
         self.assertEqual(
             base64.b64decode(group.avatar.split(",", 1)[1]), image)
         self.assertEqual(
-            b._wcf.query_sql.call_args_list[1].args[0], "Misc.db")
+            b._wcf.query_sql.call_args_list[2].args[0], "Misc.db")
+
+    def test_group_notice_database_failure_is_non_fatal(self):
+        b = FakeBackend()
+        b._wcf = mock.MagicMock()
+        b._wcf.get_contacts.return_value = [{
+            "wxid": "room@chatroom", "name": "Room", "avatar": "https://example.test/room.jpg",
+        }]
+        b._wcf.get_chatroom_members.return_value = {}
+        b._wcf.query_sql.side_effect = RuntimeError("table unavailable")
+
+        group = b.get_group_info("room@chatroom")
+
+        self.assertEqual(group.name, "Room")
+        self.assertEqual(group.notice, "")
+        self.assertEqual(group.avatar, "https://example.test/room.jpg")
 
 
 if __name__ == "__main__":

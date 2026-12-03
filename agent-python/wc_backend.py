@@ -468,12 +468,31 @@ class WcBackend:
 
     def get_group_info(self, wxid: str) -> Optional[protocol.GroupInfo]:
         members = list(self.wcf.get_chatroom_members(wxid).keys())
+        notice = self._get_group_notice(wxid)
         for c in self._get_contacts():
             if c.get("wxid") == wxid:
                 return protocol.GroupInfo(
                     id=wxid, name=c.get("name") or "",
-                    avatar=self._get_avatar(wxid, c), members=members)
-        return protocol.GroupInfo(id=wxid, avatar=self._get_avatar(wxid), members=members)
+                    avatar=self._get_avatar(wxid, c), notice=notice, members=members)
+        return protocol.GroupInfo(
+            id=wxid, avatar=self._get_avatar(wxid), notice=notice, members=members)
+
+    def _get_group_notice(self, wxid: str) -> str:
+        """Return the currently stored group announcement, if available."""
+        if not wxid or not wxid.endswith("@chatroom"):
+            return ""
+        escaped = wxid.replace("'", "''")
+        sql = ("SELECT Announcement FROM ChatRoomInfo "
+               f"WHERE ChatRoomName = '{escaped}' LIMIT 1;")
+        try:
+            rows = self.wcf.query_sql("MicroMsg.db", sql)
+            if rows:
+                return str(rows[0].get("Announcement") or "")
+        except Exception as exc:
+            # Compatible backends and older database schemas may not expose
+            # ChatRoomInfo. A missing announcement must not block the portal.
+            log.debug("failed to read group notice for %s: %s", wxid, exc)
+        return ""
 
     def get_group_members(self, wxid: str) -> List[str]:
         return list(self.wcf.get_chatroom_members(wxid).keys())

@@ -788,10 +788,7 @@ func (p *Portal) UpdateMetadata(user *User, groupInfo *wechat.GroupInfo, forceAv
 	p.SyncParticipants(user, groupInfo, forceAvatarSync)
 	update := false
 	update = p.UpdateName(groupInfo.Name, types.EmptyUID, false) || update
-
-	if info := user.Client.GetGroupInfo(groupInfo.ID); info != nil {
-		update = p.UpdateTopic(info.Notice, types.EmptyUID, false) || update
-	}
+	update = p.UpdateTopic(groupInfo.Notice, types.EmptyUID, false) || update
 
 	// TODO: restrict message sending and changes
 
@@ -1068,7 +1065,7 @@ func (p *Portal) CreateMatrixRoom(user *User, groupInfo *wechat.GroupInfo, isFul
 		}
 		if groupInfo != nil {
 			p.Name = groupInfo.Name
-			//p.Topic = groupInfo.Topic
+			p.Topic = groupInfo.Notice
 		}
 		p.UpdateAvatar(user, types.EmptyUID, false)
 	}

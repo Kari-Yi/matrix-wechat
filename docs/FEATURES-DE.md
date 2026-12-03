@@ -40,7 +40,7 @@ eine kompatible, aber nicht native Darstellung.
 | Widerruf | implementiert | Das passende Matrix-Ereignis wird bei aktivierter Redaction entfernt. |
 | Direkt- und Gruppenchats | implementiert | Beide Portaltypen werden unterstützt. |
 | Benutzermetadaten | verifiziert | Kontaktnamen und Avatare werden synchronisiert. |
-| Gruppenmetadaten | verifiziert | Namen und Avatare werden einschließlich zwischengespeicherter Gruppenavatare synchronisiert. Gruppenmitteilungen aktualisieren das Matrix-Raumthema. |
+| Gruppenmetadaten | implementiert | Namen und Avatare werden einschließlich zwischengespeicherter Gruppenavatare synchronisiert. Die gespeicherte Gruppenankündigung wird beim Anlegen als Raumthema übernommen; spätere Mitteilungen aktualisieren es. Namen und Avatare wurden live getestet, der Erstimport der Ankündigung bisher nur mit Unit-Tests. |
 
 ## Sitzung und Matrix-Integration
 
