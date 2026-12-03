@@ -54,10 +54,6 @@ def make_text_event():
 
 class TestAgentMxidRouting(unittest.TestCase):
     def test_render_qr_png(self):
-        try:
-            import qrcode  # noqa: F401
-        except ImportError:
-            self.skipTest("qrcode dependency is not installed")
         png = agent.render_qr_png("https://weixin.qq.com/x/example")
         self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
         self.assertGreater(len(png), 100)
