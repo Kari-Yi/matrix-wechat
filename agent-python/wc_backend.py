@@ -417,18 +417,17 @@ class WcBackend:
         return None
 
     def get_friend_list(self) -> List[protocol.UserInfo]:
-        get_friends = getattr(self.wcf, "get_friends", None)
-        if callable(get_friends):
-            try:
-                contacts = get_friends()
-            except Exception:
-                contacts = self._get_contacts()
-        else:
-            contacts = self._get_contacts()
+        # wcferry's get_friends() intentionally removes gh_ official accounts.
+        # They are real Matrix portal candidates, so filter the full contact
+        # list ourselves and keep subscription services.
+        contacts = self._get_contacts()
+        system_contacts = {
+            "fmessage", "medianote", "floatbottle", "filehelper", "newsapp",
+        }
         out: List[protocol.UserInfo] = []
         for c in contacts:
             wxid = c.get("wxid", "")
-            if not wxid or wxid.endswith("@chatroom") or wxid.startswith("gh_"):
+            if not wxid or wxid.endswith("@chatroom") or wxid in system_contacts:
                 continue
             out.append(protocol.UserInfo(
                 id=wxid, name=c.get("name") or "",

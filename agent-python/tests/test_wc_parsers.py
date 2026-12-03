@@ -381,6 +381,23 @@ class TestParsers(unittest.TestCase):
         groups = b.get_group_list()
         self.assertEqual([g.id for g in groups], ["room@chatroom"])
 
+    def test_friend_list_includes_official_accounts(self):
+        b = FakeBackend()
+        b._wcf = mock.MagicMock()
+        b._wcf.get_contacts.return_value = [
+            {"wxid": "wxid_friend", "name": "Friend"},
+            {"wxid": "gh_official", "name": "Official service"},
+            {"wxid": "newsapp", "name": "Subscriptions"},
+            {"wxid": "room@chatroom", "name": "Room"},
+        ]
+
+        friends = b.get_friend_list()
+
+        self.assertEqual(
+            [(friend.id, friend.name) for friend in friends],
+            [("wxid_friend", "Friend"),
+             ("gh_official", "Official service")])
+
     def test_get_group_info_loads_avatar(self):
         b = FakeBackend()
         b._wcf = mock.MagicMock()
