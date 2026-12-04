@@ -21,7 +21,8 @@ docker inspect -f 'status={{.State.Status}} restarts={{.RestartCount}}' CONTAINE
 
 若微信已退出，执行 `!wechat login`。代理会恢复已记住的账号，并在需要时提示
 用户在手机上确认。新会话会在 Matrix 中收到二维码。仅当自动流程失败或客户端
-需要手动恢复时，才使用只绑定到回环地址的 noVNC 控制台。
+需要手动恢复时，才执行 `docker compose --profile recovery up -d recovery`
+启动仅绑定到回环地址的 noVNC 控制台，并在完成后停止它。
 
 ## 更新与回滚
 

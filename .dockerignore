@@ -13,6 +13,7 @@ build/
 
 deploy/**/data/
 deploy/**/agent-config.yaml
+deploy/single-host/assets/
 **/.venv/
 **/__pycache__/
 *.local.*

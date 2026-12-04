@@ -24,7 +24,9 @@ Bei einem Logout `!wechat login` ausführen. Der Agent setzt ein gespeichertes
 Konto fort und weist bei Bedarf auf die Bestätigung am Handy hin. Für eine
 frische Sitzung sendet der Bot einen QR-Code in Matrix. Die nur lokal gebundene
 noVNC-Konsole ist ein Rückfallweg, falls der automatische Ablauf scheitert oder
-der Client manuelle Reparatur benötigt.
+der Client manuelle Reparatur benötigt. Sie wird mit
+`docker compose --profile recovery up -d recovery` nur bei Bedarf gestartet
+und danach wieder gestoppt.
 
 ## Updates und Rückfall
 

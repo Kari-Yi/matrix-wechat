@@ -29,16 +29,34 @@ services:
       WINEDLLOVERRIDES: "mscoree,mshtml="
     volumes:
       - wine:/home/agent/.wine
+      - x11tmp:/tmp/.X11-unix
+      - ./assets:/opt/assets:ro
       - ./agent-config.yaml:/config/agent.yaml:ro
       - ./data/agent:/work
       - ./.wcf-disclaimer-accepted:/wcf-license-accepted:ro
-    ports:
-      - "127.0.0.1:5900:5900"
-      - "127.0.0.1:6080:6080"
     shm_size: 256m
     logging:
       options:
         max-size: "10m"
         max-file: "3"
+  recovery:
+    profiles: ["recovery"]
+    build:
+      context: ../..
+      dockerfile: deploy/single-host/Dockerfile.recovery
+    image: matrix-wechat-recovery:single-host
+    restart: "no"
+    depends_on:
+      - agent
+    volumes:
+      - x11tmp:/tmp/.X11-unix
+    ports:
+      - "127.0.0.1:5900:5900"
+      - "127.0.0.1:6080:6080"
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "2"
 volumes:
   wine:
+  x11tmp:

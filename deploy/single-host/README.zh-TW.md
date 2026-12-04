@@ -52,13 +52,15 @@ docker compose ps
 `bridge.migrate_existing_to_encryption` 還會遷移已知的管理、私聊和群聊房間。
 Matrix 房間加密一旦啟用便無法撤銷，因此應先備份並驗證。
 
-noVNC 僅作為復原主控台，兩個連接埠皆綁定於主機回環位址。僅在診斷時建立通道：
+noVNC 僅在選用的復原容器中執行。僅在診斷時啟動該容器並建立通道：
 
 ```sh
+docker compose --profile recovery up -d recovery
 ssh -L 6080:127.0.0.1:6080 USER@BRIDGE_LAN_IP
 ```
 
 開啟 `http://127.0.0.1:6080/vnc.html`。請勿公開 5900 或 6080 連接埠。
+完成後執行 `docker compose --profile recovery stop recovery` 停止復原容器。
 
 ## 維運與備份
 

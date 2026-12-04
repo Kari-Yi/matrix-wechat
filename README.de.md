@@ -57,8 +57,9 @@ mit einem bestehenden Homeserver. Kurzfassung:
    QR-Code scannen, wenn WeChat eine neue Anmeldung verlangt;
 6. Text und Medien in beiden Richtungen prüfen.
 
-noVNC ist nur als an Loopback gebundene Wiederherstellungskonsole vorgesehen.
-Für die normale Installation und Anmeldung wird es nicht benötigt.
+noVNC ist über einen optionalen, an Loopback gebundenen Recovery-Container
+verfügbar. Es gehört nicht zum normalen Agent-Image und wird für Installation
+und Anmeldung nicht benötigt.
 
 ## Entwicklung
 

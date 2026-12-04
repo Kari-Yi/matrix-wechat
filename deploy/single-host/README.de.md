@@ -60,14 +60,16 @@ gesetzte `bridge.migrate_existing_to_encryption` auch bekannte Bot-, Einzel- und
 Gruppenräume. Das Hinzufügen von Matrix-Raumverschlüsselung ist dauerhaft und
 sollte erst nach Sicherung und Funktionstest aktiviert werden.
 
-noVNC ist nur noch eine lokal gebundene Notfallkonsole. Bei Bedarf über SSH
-tunneln und `http://127.0.0.1:6080/vnc.html` öffnen:
+noVNC läuft nur im optionalen Recovery-Container. Diesen bei Bedarf starten,
+über SSH tunneln und `http://127.0.0.1:6080/vnc.html` öffnen:
 
 ```sh
+docker compose --profile recovery up -d recovery
 ssh -L 6080:127.0.0.1:6080 BENUTZER@BRIDGE_LAN_IP
 ```
 
 Die Ports 5900 und 6080 niemals öffentlich freigeben.
+Danach mit `docker compose --profile recovery stop recovery` wieder stoppen.
 
 ## Betrieb und Sicherung
 

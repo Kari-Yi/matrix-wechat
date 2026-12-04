@@ -45,5 +45,6 @@ fi
 echo 'Configuration generated. Install data/bridge/registration.yaml on your EXISTING homeserver.'
 echo 'Add its server-side path to app_service_config_files and restart the homeserver.'
 echo 'Then run: docker compose up -d'
-echo 'For login, tunnel VNC: ssh -L 5900:127.0.0.1:5900 USER@LINUX-HOST'
-echo 'Connect a VNC viewer to localhost:5900 and complete WeChat installation/login.'
+echo 'Normal login is handled through the Matrix bot.'
+echo 'For the optional recovery console: docker compose --profile recovery up -d recovery'
+echo 'Then tunnel noVNC: ssh -L 6080:127.0.0.1:6080 USER@LINUX-HOST'

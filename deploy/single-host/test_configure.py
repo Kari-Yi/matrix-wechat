@@ -36,13 +36,21 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual(before, [p.read_bytes() for p in paths])
     def test_stack_does_not_deploy_homeserver_or_publish_hook(self):
         stack = yaml.safe_load(Path(__file__).with_name('compose.yaml').read_text())
-        self.assertEqual(set(stack['services']), {'matrix-wechat', 'agent'})
+        self.assertEqual(set(stack['services']), {'matrix-wechat', 'agent', 'recovery'})
         self.assertNotIn('20002', str(stack['services']['matrix-wechat'].get('ports', [])))
         self.assertEqual(stack['services']['agent']['platform'], 'linux/amd64')
-        self.assertTrue(all(p.startswith('127.0.0.1:') for p in stack['services']['agent']['ports']))
+        self.assertNotIn('ports', stack['services']['agent'])
         self.assertIn('APPSERVICE_BIND_IP', stack['services']['matrix-wechat']['ports'][0])
         self.assertIn('./.wcf-disclaimer-accepted:/wcf-license-accepted:ro',
                       stack['services']['agent']['volumes'])
+        self.assertIn('./assets:/opt/assets:ro', stack['services']['agent']['volumes'])
+        recovery = stack['services']['recovery']
+        self.assertEqual(recovery['profiles'], ['recovery'])
+        self.assertEqual(recovery['restart'], 'no')
+        self.assertTrue(all(p.startswith('127.0.0.1:') for p in recovery['ports']))
+        self.assertEqual(stack['services']['agent']['volumes'][1],
+                         'x11tmp:/tmp/.X11-unix')
+        self.assertIn('x11tmp:/tmp/.X11-unix', recovery['volumes'])
 
     def test_entrypoint_installs_wechat_silently(self):
         entrypoint = Path(__file__).with_name('entrypoint.sh').read_text()
@@ -61,6 +69,18 @@ class ConfigurationTests(unittest.TestCase):
         dockerfile = Path(__file__).with_name('Dockerfile.agent').read_text()
         self.assertIn('GOOS=windows GOARCH=amd64', dockerfile)
         self.assertIn('COPY --from=injector-build /injector.exe', dockerfile)
+        self.assertIn('wine64', dockerfile)
+        self.assertIn('wine32:i386', dockerfile)
+        self.assertNotIn('COPY deploy/single-host/assets', dockerfile)
+        self.assertNotIn('novnc', dockerfile)
+
+    def test_recovery_console_is_isolated_from_agent_image(self):
+        recovery = Path(__file__).with_name('Dockerfile.recovery').read_text()
+        entrypoint = Path(__file__).with_name('recovery-entrypoint.sh').read_text()
+        self.assertIn('x11vnc novnc websockify', recovery)
+        self.assertIn('/tmp/.X11-unix/X99', entrypoint)
+        self.assertIn('-noshm', entrypoint)
+        self.assertIn('localhost:5900', entrypoint)
 
     def test_setup_requires_explicit_sdk_disclaimer_acknowledgement(self):
         setup = Path(__file__).with_name('setup.sh').read_text()

@@ -23,9 +23,11 @@ bash setup.sh example.org https://matrix.example.org \
 
 The command downloads the matching WeChat, WeChatFerry and Python assets,
 shows the WeChatFerry SDK disclaimer for its required one-time acknowledgement,
-records checksums, generates credentials once, builds both images and creates
-`data/bridge/registration.yaml`. The acknowledgement, generated configuration
-and downloaded assets remain local and are ignored by Git.
+records checksums, generates credentials once, builds the normal runtime images
+and creates `data/bridge/registration.yaml`. The acknowledgement, generated
+configuration and downloaded assets remain local and are ignored by Git. The
+assets are mounted read-only into the agent instead of being copied into its
+image.
 
 Install the registration on the homeserver, add its server-side path to
 `app_service_config_files`, validate the homeserver configuration and restart
@@ -58,14 +60,16 @@ the explicit `bridge.migrate_existing_to_encryption` setting also migrates known
 management, direct and group rooms. Enabling Matrix room encryption is permanent
 and should only be done after backup and validation.
 
-noVNC remains available only as a recovery console. Both ports are bound to
-host loopback; tunnel one when diagnostics are necessary:
+noVNC remains available only in the optional recovery container. Start it and
+tunnel its loopback-bound web port when diagnostics are necessary:
 
 ```sh
+docker compose --profile recovery up -d recovery
 ssh -L 6080:127.0.0.1:6080 USER@BRIDGE_LAN_IP
 ```
 
 Open `http://127.0.0.1:6080/vnc.html`. Do not publish ports 5900 or 6080.
+Stop it afterwards with `docker compose --profile recovery stop recovery`.
 
 ## Operate and back up
 

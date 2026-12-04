@@ -54,8 +54,8 @@ existing homeserver. In outline:
    when WeChat requires a fresh login;
 6. verify text and media in both directions.
 
-noVNC is bound to loopback as a recovery console. It is not required for the
-normal installation or login path.
+noVNC is available through an optional loopback-bound recovery container. It
+is not part of the normal agent image or required for installation and login.
 
 ## Development
 

@@ -22,8 +22,9 @@ docker inspect -f 'status={{.State.Status}} restarts={{.RestartCount}}' CONTAINE
 
 If WeChat is logged out, run `!wechat login`. The agent resumes a remembered
 account and tells the user when phone confirmation is required. A fresh session
-receives a QR image in Matrix. Use the loopback-only noVNC console only if the
-automatic flow fails or the client needs manual recovery.
+receives a QR image in Matrix. If the automatic flow fails or the client needs
+manual recovery, start the loopback-only console with
+`docker compose --profile recovery up -d recovery` and stop it afterwards.
 
 ## Updates and rollback
 
