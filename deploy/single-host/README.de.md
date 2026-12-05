@@ -2,9 +2,10 @@
 
 **[English](README.md) · [Deutsch](README.de.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md)**
 
-Dieses Deployment betreibt den Matrix-Appservice und den Wine-basierten
-WeChat-Agenten gemeinsam auf einem x86_64-Linux-Host. Der vorhandene
-Matrix-Homeserver bleibt bestehen.
+Dieses Deployment betreibt den Matrix-Appservice und einen geteilten
+Linux-/Wine-WeChat-Agenten auf einem x86_64-Linux-Host. Python läuft
+standardmäßig nativ unter Linux; nur der festgelegte WeChat-Client und der Hook
+bleiben unter Wine. Der vorhandene Matrix-Homeserver bleibt bestehen.
 
 ## Voraussetzungen
 
@@ -51,6 +52,11 @@ Bei einem gespeicherten Konto betätigt der Agent den lokalen Anmeldeknopf und
 der Bot fordert bei Bedarf zur Bestätigung am Handy auf. Nur bei einer frischen
 Sitzung den vom Bot gesendeten QR-Code scannen. Danach `!wechat ping` sowie Text
 und Medien in beide Richtungen prüfen.
+
+`AGENT_RUNTIME=native` ist der Standard und vermeidet eine zweite
+Python-Laufzeit unter Wine. Für einen Rückfall `AGENT_RUNTIME=windows` in
+`.env` setzen und nur `agent` neu erstellen. Beide Modi verwenden dasselbe
+persistente Wine-Volume; der Wechsel löscht das WeChat-Profil nicht.
 
 Neue Installationen aktivieren Matrix-Ende-zu-Bridge-Verschlüsselung für neu
 erstellte WeChat-Chats und Boträume. Die Bridge ist dabei der Endpunkt der

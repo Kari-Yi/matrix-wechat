@@ -28,6 +28,14 @@ der Client manuelle Reparatur benötigt. Sie wird mit
 `docker compose --profile recovery up -d recovery` nur bei Bedarf gestartet
 und danach wieder gestoppt.
 
+## Rückfall der Agent-Laufzeit
+
+Native Linux-Python ist der Standard (`AGENT_RUNTIME=native`). Betrifft eine
+Regression nur diese Laufzeit, `AGENT_RUNTIME=windows` in `.env` setzen und nur
+den Agenten neu erstellen. Das Wine-Volume nicht entfernen. Danach WCF-Start,
+`!wechat ping`, QR-/Smartphone-Bestätigung und je eine Nachricht in beide
+Richtungen prüfen.
+
 ## Updates und Rückfall
 
 1. Ausgangszustand sichern und Image-IDs festhalten.

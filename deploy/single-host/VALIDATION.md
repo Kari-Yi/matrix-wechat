@@ -23,6 +23,20 @@
 - a bridge-only restart reconnected automatically and passed a fresh round trip
 - bridge database online backup and isolated SQLite restore passed integrity checks
 
+## Native Linux agent check (2026-12-05)
+
+- 71 agent tests and 14 deployment tests passed; the Linux run includes both
+  Wine/Linux path-mapping cases
+- the slim native image built at 2,638,076,552 bytes, about 65 MB above the
+  previous Wine-only image while retaining the Windows-Python fallback
+- on the isolated 8 GiB test VM, the logged-out agent snapshot used 1.439 GiB
+  versus 1.918 GiB for the earlier runtime; this is a point-in-time comparison,
+  not a promised capacity figure
+- native WCF RPC, Matrix bot ping, QR image upload, Windows-Python fallback and
+  reconnect after a bridge-only restart all passed
+- a fresh logged-in text/media round trip was not repeated because that requires
+  a phone scan; the existing production round-trip evidence above is unchanged
+
 ## Remaining operational checks
 
 - stop, copy and restore the complete Wine volume on an isolated host

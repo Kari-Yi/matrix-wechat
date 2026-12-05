@@ -24,6 +24,12 @@ docker inspect -f 'status={{.State.Status}} restarts={{.RestartCount}}' CONTAINE
 用戶端需要手動復原時，才執行 `docker compose --profile recovery up -d recovery`
 啟動只綁定至回環位址的 noVNC 主控台，並在完成後停止它。
 
+## 代理執行環境回復
+
+原生 Linux Python 是預設模式（`AGENT_RUNTIME=native`）。若回歸只影響此模式，
+請在 `.env` 中設定 `AGENT_RUNTIME=windows`，並只重新建立代理。不要刪除 Wine
+Volume。切換後檢查 WCF 啟動、`!wechat ping`、QR Code/手機確認，以及雙向各一則訊息。
+
 ## 更新與回復
 
 1. 備份目前狀態並記錄執行中的映像檔 ID。

@@ -2,8 +2,10 @@
 
 **[English](README.md) · [Deutsch](README.de.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md)**
 
-This deployment runs the Matrix appservice and the Wine-based WeChat agent on
-one x86_64 Linux host. It uses an existing Matrix homeserver.
+This deployment runs the Matrix appservice and a split Linux/Wine WeChat agent
+on one x86_64 Linux host. Python runs natively on Linux by default; only the
+pinned WeChat client and hook remain under Wine. It uses an existing Matrix
+homeserver.
 
 ## Requirements
 
@@ -52,6 +54,11 @@ For a remembered account, the agent presses WeChat's local login button and the
 bot asks for phone confirmation when necessary. For a fresh session, scan the
 QR image sent by the bot. Follow with `!wechat ping`, then test text and media
 in both directions.
+
+The default `AGENT_RUNTIME=native` avoids a second Python runtime under Wine.
+For rollback, set `AGENT_RUNTIME=windows` in `.env` and recreate only `agent`.
+Both modes use the same persistent Wine volume; changing modes does not delete
+the WeChat profile.
 
 New installations enable Matrix end-to-bridge encryption for newly created
 WeChat portals and management rooms. The bridge terminates Matrix encryption

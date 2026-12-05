@@ -2,8 +2,9 @@
 
 **[English](README.md) · [Deutsch](README.de.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md)**
 
-此部署在一台 x86_64 Linux 主机上运行 Matrix Appservice 与基于 Wine 的微信代理，
-并使用现有 Matrix homeserver。
+此部署在一台 x86_64 Linux 主机上运行 Matrix Appservice 与拆分式 Linux/Wine
+微信代理。Python 默认原生运行在 Linux 上；只有固定版本的微信客户端与注入组件
+继续运行在 Wine 下。部署使用现有 Matrix homeserver。
 
 ## 要求
 
@@ -46,6 +47,10 @@ docker compose ps
 
 对于已记住的账号，代理会点击本地登录按钮，机器人在需要时提示手机确认。对于
 新会话，扫描机器人发送的二维码。随后执行 `!wechat ping`，并测试双向文本和媒体。
+
+默认的 `AGENT_RUNTIME=native` 避免在 Wine 中再运行一套 Python。需要回退时，
+在 `.env` 中设置 `AGENT_RUNTIME=windows`，并只重新创建 `agent`。两种模式使用
+同一个持久化 Wine 卷，切换模式不会删除微信配置。
 
 新安装会为新建微信门户和管理房间启用 Matrix 到桥接端的加密。桥接端终止 Matrix
 加密，并以明文处理消息后转发到微信。对于现有安装，显式设置

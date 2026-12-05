@@ -6,9 +6,10 @@ Eine gepflegte Matrix–WeChat-Puppeting-Bridge auf Basis von
 [mautrix-go](https://github.com/mautrix/go) und
 [WeChatFerry](https://github.com/lich0821/WeChatFerry).
 
-Die unterstützte Bereitstellung führt den Go-Appservice und einen Wine-basierten
-WeChat-Agenten gemeinsam auf einem x86_64-Linux-Host aus. Verwendet werden
-WeChat 3.9.12.51 und WeChatFerry 39.5.2.
+Die unterstützte Bereitstellung führt den Go-Appservice und einen geteilten
+Linux-/Wine-Agenten auf einem x86_64-Linux-Host aus. Python läuft standardmäßig
+nativ unter Linux; Wine bleibt nur für WeChat 3.9.12.51 und den Hook von
+WeChatFerry 39.5.2 erforderlich.
 
 ## Funktionen
 
@@ -36,7 +37,7 @@ Matrix-Homeserver
     │ Appservice-HTTP
 matrix-wechat-Bridge (Docker)
     │ authentifizierter interner WebSocket
-Python-Agent + WeChatFerry + WeChat 3.9.12.51 (Wine/Docker)
+nativer Linux-Python-Agent + WeChatFerry/WeChat 3.9.12.51 (Wine/Docker)
 ```
 
 Die Schnittstellen von WeChatFerry und Appservice müssen in vertrauenswürdigen
@@ -60,6 +61,8 @@ mit einem bestehenden Homeserver. Kurzfassung:
 noVNC ist über einen optionalen, an Loopback gebundenen Recovery-Container
 verfügbar. Es gehört nicht zum normalen Agent-Image und wird für Installation
 und Anmeldung nicht benötigt.
+`AGENT_RUNTIME=windows` dient nur als Kompatibilitäts-Rückfall; standardmäßig
+wird die schlankere native Linux-Python-Laufzeit verwendet.
 
 ## Entwicklung
 

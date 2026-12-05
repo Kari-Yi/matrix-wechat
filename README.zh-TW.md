@@ -6,8 +6,9 @@
 [mautrix-go](https://github.com/mautrix/go) 與
 [WeChatFerry](https://github.com/lich0821/WeChatFerry)。
 
-受支援的部署方式是在同一臺 x86_64 Linux 主機上執行 Go Appservice 和
-以 Wine 為基礎的微信代理，固定使用微信 3.9.12.51 與 WeChatFerry 39.5.2。
+受支援的部署在同一臺 x86_64 Linux 主機上執行 Go Appservice 與拆分式
+Linux/Wine 代理。Python 預設原生執行於 Linux；Wine 僅用於微信
+3.9.12.51 與 WeChatFerry 39.5.2 注入元件。
 
 ## 功能
 
@@ -31,7 +32,7 @@ Matrix homeserver
     │ Appservice HTTP
 matrix-wechat bridge (Docker)
     │ 經過驗證的內部 WebSocket
-Python agent + WeChatFerry + WeChat 3.9.12.51 (Wine/Docker)
+原生 Linux Python 代理 + WeChatFerry/微信 3.9.12.51（Wine/Docker）
 ```
 
 WeChatFerry 與 Appservice 介面必須位於可信任網路中。單機部署不會公開 WCF
@@ -51,6 +52,8 @@ WeChatFerry 與 Appservice 介面必須位於可信任網路中。單機部署�
 6. 驗證雙向文字和媒體訊息。
 
 noVNC 僅透過選用的回環綁定復原容器提供，不包含在一般代理映像檔中，正常安裝和登入無需使用它。
+`AGENT_RUNTIME=windows` 僅作為相容性回復方案；預設使用較精簡的原生
+Linux Python 執行環境。
 
 ## 開發
 

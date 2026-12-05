@@ -5,8 +5,11 @@
 此 Python 代理將 Go 橋接連線至 WeChatFerry 39.5.2 和微信 3.9.12.51，
 取代原專案中過時的 ComWeChatRobot 代理。
 
-受支援的部署位於 [`../deploy/single-host`](../deploy/single-host)。它會在持久化
-Wine Volume 中自動安裝 Python 和微信。當 Matrix 使用者執行 `!wechat login` 時，代理會
+受支援的部署位於 [`../deploy/single-host`](../deploy/single-host)。預設情況下，
+此 Python 代理原生執行於 Linux，而微信與 WeChatFerry 注入元件仍在 Wine 下執行。
+持久化 Volume 儲存微信安裝與帳號設定，不儲存原生 Python 環境。可透過
+`AGENT_RUNTIME=windows` 使用 Windows Python 相容性回復。當 Matrix 使用者執行
+`!wechat login` 時，代理會
 恢復已記住的帳號，並提示所需的手機確認。對於新工作階段，代理從 WeChatFerry 取得登入
 資訊，將 QR Code 轉譯為 PNG 並傳回 Matrix。
 
@@ -17,6 +20,9 @@ Wine Volume 中自動安裝 Python 和微信。當 Matrix 使用者執行 `!wech
 3. 將 `config.example.yaml` 複製為已被 Git 忽略的本機設定。
 4. 啟動 `python agent.py -c config.yaml`。
 5. 在 Matrix 機器人房間執行 `!wechat login`。
+
+Linux 映像使用 `requirements-native.txt`，不包含僅用於程式碼產生的 gRPC
+工具。Windows 直接開發與相容性回復仍使用 `requirements.txt`。
 
 ## 測試
 

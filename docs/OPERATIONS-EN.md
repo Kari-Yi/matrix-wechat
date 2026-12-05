@@ -26,6 +26,13 @@ receives a QR image in Matrix. If the automatic flow fails or the client needs
 manual recovery, start the loopback-only console with
 `docker compose --profile recovery up -d recovery` and stop it afterwards.
 
+## Agent runtime rollback
+
+Native Linux Python is the default (`AGENT_RUNTIME=native`). If a regression
+only affects that runtime, set `AGENT_RUNTIME=windows` in `.env` and recreate
+only the agent. Do not remove the Wine volume. Confirm WCF startup, `!wechat
+ping`, QR/phone confirmation and one message in each direction after switching.
+
 ## Updates and rollback
 
 1. Back up the current state and record the running image IDs.

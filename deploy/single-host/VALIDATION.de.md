@@ -23,6 +23,20 @@
 - automatische Wiederverbindung nach reinem Bridge-Neustart mit neuem Rundlauf
 - Online-Sicherung der Bridge-Datenbank und isolierte SQLite-Wiederherstellung
 
+## Prüfung des nativen Linux-Agenten (2026-12-05)
+
+- 71 Agent- und 14 Deployment-Tests bestanden; unter Linux sind beide
+  Wine-/Linux-Pfadzuordnungen enthalten
+- das schlanke native Image hatte 2.638.076.552 Byte, etwa 65 MB mehr als das
+  frühere reine Wine-Image, wobei der Windows-Python-Rückfall erhalten bleibt
+- auf der isolierten Test-VM mit 8 GiB nutzte der abgemeldete Agent in einer
+  Momentaufnahme 1,439 GiB statt zuvor 1,918 GiB; das ist keine Kapazitätszusage
+- natives WCF-RPC, Bot-Ping, QR-Bildupload, Windows-Python-Rückfall und
+  Wiederverbindung nach reinem Bridge-Neustart bestanden
+- ein neuer angemeldeter Text-/Medien-Rundlauf wurde nicht wiederholt, weil er
+  einen Scan am Smartphone erfordert; die vorhandenen Produktionsnachweise oben
+  bleiben davon unberührt
+
 ## Verbleibende operative Prüfungen
 
 - vollständiges Wine-Volume stoppen, kopieren und auf isoliertem Host wiederherstellen

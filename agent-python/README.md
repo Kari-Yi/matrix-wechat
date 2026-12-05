@@ -7,7 +7,10 @@ This Python agent connects the Go bridge to WeChatFerry 39.5.2 and WeChat
 project.
 
 The supported deployment is [`../deploy/single-host`](../deploy/single-host).
-It installs Python and WeChat automatically inside a persistent Wine volume.
+It runs this Python agent natively on Linux by default while WeChat and the
+WeChatFerry hook remain under Wine. The persistent volume contains the WeChat
+installation and profile, not the native Python environment. A Windows-Python
+compatibility fallback is available with `AGENT_RUNTIME=windows`.
 When a Matrix user runs `!wechat login`, the agent resumes a remembered account
 and reports required phone confirmation. For a fresh session it requests the
 login payload from WeChatFerry, renders it as a PNG and returns it to Matrix.
@@ -19,6 +22,10 @@ login payload from WeChatFerry, renders it as a PNG and returns it to Matrix.
 3. Copy `config.example.yaml` to an ignored local configuration.
 4. Start `python agent.py -c config.yaml`.
 5. Run `!wechat login` in the Matrix bot room.
+
+The Linux image uses `requirements-native.txt`, which intentionally excludes
+WeChatFerry's code-generation-only gRPC tools. Direct Windows development and
+the compatibility fallback continue to use `requirements.txt`.
 
 ## Tests
 
