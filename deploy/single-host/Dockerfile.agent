@@ -6,15 +6,27 @@ RUN GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o /injector.exe 
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN dpkg --add-architecture i386 && apt-get update && apt-get install -y --no-install-recommends \
-    wine wine64 wine32:i386 xvfb openbox x11-utils fonts-wqy-zenhei ca-certificates unzip python3 \
+    wine wine64 wine32:i386 xvfb openbox x11-utils xdotool fonts-wqy-zenhei ca-certificates unzip \
+    python3 python3-venv \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 10001 agent \
     && mkdir -p /work /home/agent/.wine /tmp/.X11-unix \
     && chown agent:agent /work /home/agent/.wine \
     && chmod 1777 /tmp/.X11-unix
+COPY deploy/single-host/patch_wcferry.py /opt/patch_wcferry.py
+COPY agent-python/requirements.txt /opt/agent/requirements.txt
+COPY agent-python/requirements-native.txt /opt/agent/requirements-native.txt
+RUN python3 -m venv /opt/agent-venv \
+    && /opt/agent-venv/bin/pip install --no-cache-dir -r /opt/agent/requirements-native.txt \
+    && /opt/agent-venv/bin/pip install --no-cache-dir --no-deps wcferry==39.5.2 \
+    && python3 /opt/patch_wcferry.py /opt/agent-venv/lib/python3.12/site-packages/wcferry/client.py \
+    && /opt/agent-venv/bin/python -c "import PIL, google.protobuf, pynng, qrcode, requests, websockets, wcferry, yaml" \
+    && rm -rf /opt/agent-venv/lib/python3.12/site-packages/pip \
+              /opt/agent-venv/lib/python3.12/site-packages/pip-*.dist-info \
+    && mkdir -p /opt/agent-venv/lib/python3.12/site-packages/wcferry/.dl \
+    && chown agent:agent /opt/agent-venv/lib/python3.12/site-packages/wcferry/.dl
 COPY agent-python /opt/agent
 COPY deploy/single-host/entrypoint.sh /usr/local/bin/start-agent
-COPY deploy/single-host/patch_wcferry.py /opt/patch_wcferry.py
 COPY --from=injector-build /injector.exe /opt/injector.exe
 RUN sed -i 's/\r$//' /usr/local/bin/start-agent && chmod +x /usr/local/bin/start-agent && chmod -R a+rX /opt/agent
 USER agent

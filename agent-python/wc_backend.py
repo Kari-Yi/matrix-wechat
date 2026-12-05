@@ -84,6 +84,32 @@ AVATAR_CACHE_TTL = 300.0
 MAX_EMBEDDED_AVATAR_BYTES = 1024 * 1024
 
 
+def _wine_to_host_path(path: str, wineprefix: str) -> str:
+    """Map a path returned by the Windows hook into the shared Wine tree."""
+    if not path or not re.match(r"^[A-Za-z]:[\\/]", path):
+        return path
+    drive = path[0].lower()
+    rest = path[2:].replace("\\", "/").lstrip("/")
+    if drive == "z":
+        return "/" + rest
+    return os.path.join(wineprefix, f"drive_{drive}", *rest.split("/"))
+
+
+def _host_to_wine_path(path: str, wineprefix: str) -> str:
+    """Map a Linux path into the drive namespace visible to Wine."""
+    if not path or re.match(r"^[A-Za-z]:[\\/]", path):
+        return path
+    absolute = os.path.abspath(path)
+    drive_c = os.path.abspath(os.path.join(wineprefix, "drive_c"))
+    try:
+        relative = os.path.relpath(absolute, drive_c)
+    except ValueError:
+        relative = ".."
+    if relative != ".." and not relative.startswith(".." + os.sep):
+        return "C:\\" + relative.replace("/", "\\")
+    return "Z:" + absolute.replace("/", "\\")
+
+
 def _xml_child_text(xml: str, tag: str) -> str:
     # Leading whitespace before an XML declaration is invalid for expat, and
     # _xml_source may prepend a newline when only one of the two fields is set.
@@ -208,6 +234,16 @@ class WcBackend:
         self._contacts: List[Dict[str, Any]] = []
         self._contacts_at: float = 0.0
         self._avatars: Dict[str, tuple[str, float]] = {}
+
+    def _local_path(self, path: str) -> str:
+        if os.name == "nt":
+            return path
+        return _wine_to_host_path(path, os.environ.get("WINEPREFIX", os.path.expanduser("~/.wine")))
+
+    def _hook_path(self, path: str) -> str:
+        if os.name == "nt":
+            return path
+        return _host_to_wine_path(path, os.environ.get("WINEPREFIX", os.path.expanduser("~/.wine")))
 
     # --- lifecycle ---------------------------------------------------------
 
@@ -514,15 +550,15 @@ class WcBackend:
                 raise RuntimeError(f"wcferry send_text failed (status {status})")
         elif event.type == protocol.EVENT_PHOTO:
             path = self._save_blob(event.data[0], "img")
-            status = self.wcf.send_image(path, target)
+            status = self.wcf.send_image(self._hook_path(path), target)
             self._require_send_ok(status, "send_image")
         elif event.type == protocol.EVENT_STICKER:
             path = self._save_blob(event.data, "emoji")
-            status = self.wcf.send_emotion(path, target)
+            status = self.wcf.send_emotion(self._hook_path(path), target)
             self._require_send_ok(status, "send_emotion")
         elif event.type in (protocol.EVENT_VIDEO, protocol.EVENT_FILE):
             path = self._save_blob(event.data, "file")
-            status = self.wcf.send_file(path, target)
+            status = self.wcf.send_file(self._hook_path(path), target)
             self._require_send_ok(status, "send_file")
         else:
             raise ValueError(f"cannot send event type {protocol.EVENT_NAMES.get(event.type, event.type)}")
@@ -569,6 +605,7 @@ class WcBackend:
         msgid = int(getattr(msg, "id", 0) or 0)
         thumb = getattr(msg, "thumb", "") or ""
         extra = getattr(msg, "extra", "") or ""
+        local_extra = self._local_path(extra)
         started = time.time()
         try:
             status = self.wcf.download_attach(msgid, thumb, extra)
@@ -577,7 +614,7 @@ class WcBackend:
             return False
         log.info("media: download_attach id=%s thumb=%r extra=%r -> status=%s in %.1fs, extra_exists=%s",
                  msgid, thumb, extra, status, time.time() - started,
-                 os.path.isfile(extra) if extra else False)
+                 os.path.isfile(local_extra) if local_extra else False)
         return status == 0
 
     # -- media fetch helpers (seams for tests) ------------------------------
@@ -586,7 +623,8 @@ class WcBackend:
         """Ask the hook to download an attachment to `target` and wait for it."""
         msgid = int(getattr(msg, "id", 0) or 0)
         try:
-            status = self.wcf.download_attach(msgid, getattr(msg, "thumb", "") or "", target)
+            status = self.wcf.download_attach(
+                msgid, getattr(msg, "thumb", "") or "", self._hook_path(target))
         except Exception:
             log.exception("download_attach(target) failed for msg %s", msgid)
             return False
@@ -601,39 +639,42 @@ class WcBackend:
         msgid = int(getattr(msg, "id", 0) or 0)
         extra = getattr(msg, "extra", "") or ""
         thumb = getattr(msg, "thumb", "") or ""
+        local_extra = self._local_path(extra)
+        local_thumb = self._local_path(thumb)
         log.info("media: image id=%s extra=%r extra_exists=%s thumb=%r thumb_exists=%s",
-                 msgid, extra, os.path.isfile(extra) if extra else False,
-                 thumb, os.path.isfile(thumb) if thumb else False)
+                 msgid, extra, os.path.isfile(local_extra) if local_extra else False,
+                 thumb, os.path.isfile(local_thumb) if local_thumb else False)
         try:
-            if extra and not os.path.isfile(extra):
+            if extra and not os.path.isfile(local_extra):
                 # download_attach is async: wait for the file before decoding.
                 self._download_status(msg)
                 deadline = time.time() + 15
-                while time.time() < deadline and not os.path.isfile(extra):
+                while time.time() < deadline and not os.path.isfile(local_extra):
                     time.sleep(0.5)
                 log.info("media: image id=%s extra arrived=%s after grace period",
-                         msgid, os.path.isfile(extra))
+                         msgid, os.path.isfile(local_extra))
             # WeChat 3.9.x .dat files are single-byte XOR encoded; decode them
             # locally because FUNC_DECRYPT_IMAGE hangs on this hook build.
-            if extra and os.path.isfile(extra):
+            if extra and os.path.isfile(local_extra):
                 started = time.time()
-                local = _xor_decrypt(extra, self.workdir, f"img_{msgid}")
+                local = _xor_decrypt(local_extra, self.workdir, f"img_{msgid}")
                 log.info("media: xor-decrypt id=%s -> %r in %.2fs", msgid, local, time.time() - started)
                 if local:
                     return local
-            if extra and os.path.isfile(extra):
+            if extra and os.path.isfile(local_extra):
                 # Unknown container: last resort, ask the hook (it may time out).
                 started = time.time()
                 try:
-                    path = self.wcf.decrypt_image(extra, self.workdir)
+                    path = self.wcf.decrypt_image(extra, self._hook_path(self.workdir))
                 except Exception:
                     log.exception("media: decrypt_image failed for msg %s", msgid)
                     path = ""
                 log.info("media: decrypt_image(extra) id=%s -> %r in %.1fs", msgid, path, time.time() - started)
-                if path and os.path.isfile(path):
-                    return path
-            if thumb and os.path.isfile(thumb):
-                local = _xor_decrypt(thumb, self.workdir, f"thumb_{msgid}")
+                local_path = self._local_path(path)
+                if local_path and os.path.isfile(local_path):
+                    return local_path
+            if thumb and os.path.isfile(local_thumb):
+                local = _xor_decrypt(local_thumb, self.workdir, f"thumb_{msgid}")
                 log.info("media: xor-decrypt(thumb) id=%s -> %r", msgid, local)
                 if local:
                     return local
@@ -645,49 +686,53 @@ class WcBackend:
     def _fetch_video(self, msg: Any) -> str:
         msgid = int(getattr(msg, "id", 0) or 0)
         extra = getattr(msg, "extra", "") or ""
-        if extra and not os.path.isfile(extra):
+        local_extra = self._local_path(extra)
+        if extra and not os.path.isfile(local_extra):
             self._download_status(msg)
             deadline = time.time() + 20
-            while time.time() < deadline and not os.path.isfile(extra):
+            while time.time() < deadline and not os.path.isfile(local_extra):
                 time.sleep(0.5)
-        if extra and os.path.isfile(extra):
-            local = _xor_decrypt(extra, self.workdir, f"video_{msgid}")
+        if extra and os.path.isfile(local_extra):
+            local = _xor_decrypt(local_extra, self.workdir, f"video_{msgid}")
             log.info("media: xor-decrypt(video) id=%s -> %r", msgid, local)
             if local:
                 return local
         started = time.time()
-        path = self.wcf.download_video(msgid, getattr(msg, "thumb", "") or "", self.workdir, timeout=30)
+        path = self.wcf.download_video(
+            msgid, getattr(msg, "thumb", "") or "", self._hook_path(self.workdir), timeout=30)
         log.info("media: download_video id=%s -> %r in %.1fs", msgid, path, time.time() - started)
-        return path
+        return self._local_path(path)
 
     def _fetch_voice(self, msg: Any) -> str:
         msgid = int(getattr(msg, "id", 0) or 0)
         extra = getattr(msg, "extra", "") or ""
+        local_extra = self._local_path(extra)
         # First try to make the hook write the (silk) file to a path we control.
         target = os.path.join(self.workdir, f"voice_{msgid}.dat")
-        if self._download_to(msg, target) or (extra and os.path.isfile(extra)):
-            src = target if os.path.isfile(target) else extra
+        if self._download_to(msg, target) or (extra and os.path.isfile(local_extra)):
+            src = target if os.path.isfile(target) else local_extra
             decoded = _xor_decrypt(src, self.workdir, f"voice_{msgid}")
             log.info("media: voice file %r decoded -> %r", src, decoded)
             if decoded:
                 return decoded
         # Fall back to the hook transcoder (hangs on some builds).
         started = time.time()
-        path = self.wcf.get_audio_msg(msgid, self.workdir, timeout=10)
+        path = self.wcf.get_audio_msg(msgid, self._hook_path(self.workdir), timeout=10)
         log.info("media: get_audio_msg id=%s -> %r in %.1fs", msgid, path, time.time() - started)
-        return path
+        return self._local_path(path)
 
     def _fetch_emotion(self, msg: Any) -> str:
         msgid = int(getattr(msg, "id", 0) or 0)
         extra = getattr(msg, "extra", "") or ""
+        local_extra = self._local_path(extra)
         log.info("media: emotion id=%s extra=%r extra_exists=%s",
-                 msgid, extra, os.path.isfile(extra) if extra else False)
-        if not extra or not os.path.isfile(extra):
+                 msgid, extra, os.path.isfile(local_extra) if local_extra else False)
+        if not extra or not os.path.isfile(local_extra):
             target = os.path.join(self.workdir, f"sticker_{msgid}.dat")
-            if self._download_to(msg, target) or (extra and os.path.isfile(extra)):
-                extra = target if os.path.isfile(target) else extra
-        if extra and os.path.isfile(extra):
-            local = _xor_decrypt(extra, self.workdir, f"sticker_{msgid}")
+            if self._download_to(msg, target) or (extra and os.path.isfile(local_extra)):
+                local_extra = target if os.path.isfile(target) else local_extra
+        if local_extra and os.path.isfile(local_extra):
+            local = _xor_decrypt(local_extra, self.workdir, f"sticker_{msgid}")
             log.info("media: xor-decrypt(sticker) id=%s -> %r", msgid, local)
             if local:
                 return local
@@ -715,17 +760,18 @@ class WcBackend:
     def _fetch_file(self, msg: Any) -> str:
         # Files are usually on disk already; wait briefly if not.
         extra = getattr(msg, "extra", "") or ""
+        local_extra = self._local_path(extra)
         log.info("media: file id=%s extra=%r exists=%s",
-                 getattr(msg, "id", "?"), extra, os.path.isfile(extra) if extra else False)
-        if extra and os.path.isfile(extra):
-            return extra
+                 getattr(msg, "id", "?"), extra, os.path.isfile(local_extra) if local_extra else False)
+        if extra and os.path.isfile(local_extra):
+            return local_extra
         self._download_status(msg)
         for _ in range(6):
-            if extra and os.path.isfile(extra):
-                return extra
+            if extra and os.path.isfile(local_extra):
+                return local_extra
             time.sleep(0.5)
         log.info("media: file id=%s still missing after grace period", getattr(msg, "id", "?"))
-        return extra if extra and os.path.isfile(extra) else ""
+        return local_extra if extra and os.path.isfile(local_extra) else ""
 
     # -- message conversion -------------------------------------------------
 

@@ -15,6 +15,7 @@ import asyncio
 import io
 import logging
 import os
+import subprocess
 import time
 from logging.handlers import RotatingFileHandler
 
@@ -50,7 +51,34 @@ def render_qr_png(payload: str) -> bytes:
 
 
 def _find_wechat_window() -> tuple[int, tuple[int, int, int, int]]:
-    """Find the QR panel through the Win32 API exposed by Wine."""
+    """Find the QR panel through Win32 or the native X11 desktop."""
+    if os.name != "nt":
+        try:
+            raw_ids = subprocess.check_output(
+                ["xdotool", "search", "--onlyvisible", "--class", "wechat.exe"],
+                text=True, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError):
+            raw_ids = ""
+        windows = []
+        for value in raw_ids.split():
+            try:
+                window_id = int(value)
+                geometry = subprocess.check_output(
+                    ["xdotool", "getwindowgeometry", "--shell", value],
+                    text=True, stderr=subprocess.DEVNULL)
+                fields = dict(line.split("=", 1) for line in geometry.splitlines() if "=" in line)
+                left, top = int(fields["X"]), int(fields["Y"])
+                width, height = int(fields["WIDTH"]), int(fields["HEIGHT"])
+            except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+                continue
+            if width >= 200 and height >= 200:
+                windows.append((width * height, window_id,
+                                (left, top, left + width, top + height)))
+        if not windows:
+            raise RuntimeError("WeChat login window is not visible")
+        _, window_id, rect = max(windows)
+        return window_id, rect
+
     import ctypes  # noqa: PLC0415
     import ctypes.wintypes  # noqa: PLC0415
 
@@ -85,7 +113,6 @@ def _find_wechat_window_rect() -> tuple[int, int, int, int]:
 
 def try_resume_saved_login() -> bool:
     """Click the remembered-account login button in the WeChat window."""
-    import ctypes  # noqa: PLC0415
     from PIL import ImageGrab  # noqa: PLC0415
 
     try:
@@ -101,11 +128,22 @@ def try_resume_saved_login() -> bool:
         return False
 
     left, top, right, bottom = rect
-    user32 = ctypes.windll.user32
-    user32.SetForegroundWindow(hwnd)
-    user32.SetCursorPos((left + right) // 2, top + (bottom - top) * 3 // 4)
-    user32.mouse_event(0x0002, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTDOWN
-    user32.mouse_event(0x0004, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTUP
+    if os.name != "nt":
+        try:
+            subprocess.run([
+                "xdotool", "windowactivate", "--sync", str(hwnd),
+                "mousemove", "--window", str(hwnd), str((right - left) // 2),
+                str((bottom - top) * 3 // 4), "click", "1",
+            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.CalledProcessError):
+            return False
+    else:
+        import ctypes  # noqa: PLC0415
+        user32 = ctypes.windll.user32
+        user32.SetForegroundWindow(hwnd)
+        user32.SetCursorPos((left + right) // 2, top + (bottom - top) * 3 // 4)
+        user32.mouse_event(0x0002, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTDOWN
+        user32.mouse_event(0x0004, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTUP
     return True
 
 

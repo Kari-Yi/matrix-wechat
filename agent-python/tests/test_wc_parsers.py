@@ -38,6 +38,26 @@ class FakeMsg:
         return self._is_self == 1
 
 
+class TestWinePathMapping(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Linux Wine path mapping")
+    def test_wine_paths_map_to_shared_linux_files(self):
+        self.assertEqual(
+            wc_backend._wine_to_host_path(r"Z:\work\image.dat", "/wine"),
+            "/work/image.dat")
+        self.assertEqual(
+            wc_backend._wine_to_host_path(r"C:\Users\agent\file.dat", "/wine"),
+            "/wine/drive_c/Users/agent/file.dat")
+
+    @unittest.skipIf(os.name == "nt", "Linux Wine path mapping")
+    def test_linux_paths_map_back_into_wine(self):
+        self.assertEqual(
+            wc_backend._host_to_wine_path("/work/image.png", "/wine"),
+            r"Z:\work\image.png")
+        self.assertEqual(
+            wc_backend._host_to_wine_path("/wine/drive_c/tmp/image.png", "/wine"),
+            r"C:\tmp\image.png")
+
+
 class FakeBackend(wc_backend.WcBackend):
     """Backend with stubbed media fetch and no wcferry init."""
 
@@ -349,10 +369,11 @@ class TestParsers(unittest.TestCase):
         b.send_event(ev)
         b.wcf.send_image.assert_called_once()
         path = b.wcf.send_image.call_args[0][0]
-        self.assertTrue(os.path.isfile(path))
-        with open(path, "rb") as f:
+        local_path = b._local_path(path)
+        self.assertTrue(os.path.isfile(local_path))
+        with open(local_path, "rb") as f:
             self.assertEqual(f.read(), b"PNG")
-        os.remove(path)
+        os.remove(local_path)
 
     def test_send_event_sticker_uses_native_operation(self):
         b = FakeBackend()
@@ -367,7 +388,8 @@ class TestParsers(unittest.TestCase):
 
         b.wcf.send_emotion.assert_called_once()
         path = b.wcf.send_emotion.call_args[0][0]
-        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        local_path = b._local_path(path)
+        self.addCleanup(lambda: os.path.exists(local_path) and os.remove(local_path))
 
     def test_send_event_reports_media_failure(self):
         b = FakeBackend()
@@ -381,7 +403,8 @@ class TestParsers(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"send_file failed.*-1"):
             b.send_event(ev)
         path = b.wcf.send_file.call_args[0][0]
-        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        local_path = b._local_path(path)
+        self.addCleanup(lambda: os.path.exists(local_path) and os.remove(local_path))
 
     def test_send_event_video_and_file_use_file_operation(self):
         for event_type, name in (
@@ -401,8 +424,10 @@ class TestParsers(unittest.TestCase):
 
                 b.wcf.send_file.assert_called_once()
                 path = b.wcf.send_file.call_args[0][0]
-                self.assertEqual(os.path.basename(path), name)
-                self.addCleanup(lambda p=path: os.path.exists(p) and os.remove(p))
+                local_path = b._local_path(path)
+                self.assertEqual(os.path.basename(local_path), name)
+                self.addCleanup(
+                    lambda p=local_path: os.path.exists(p) and os.remove(p))
 
     def test_get_user_info_from_contacts(self):
         b = FakeBackend()

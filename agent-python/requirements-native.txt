@@ -1,0 +1,9 @@
+# Native Linux runtime. WeChatFerry's generated protobuf files are shipped in
+# its wheel; grpcio-tools is only a build-time dependency and is unnecessary
+# in the running bridge agent.
+websockets>=17.0,<18
+PyYAML>=6.0.3,<7
+qrcode[pil]>=8.2,<9
+pynng>=0.9,<1
+requests>=2.32,<3
+protobuf>=5,<8

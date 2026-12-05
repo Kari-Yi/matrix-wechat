@@ -23,6 +23,7 @@ services:
     depends_on:
       - matrix-wechat
     environment:
+      AGENT_RUNTIME: ${AGENT_RUNTIME:-native}
       DISPLAY: :99
       WINEPREFIX: /home/agent/.wine
       WINEDEBUG: -all

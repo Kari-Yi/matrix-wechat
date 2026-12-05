@@ -44,6 +44,8 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIn('./.wcf-disclaimer-accepted:/wcf-license-accepted:ro',
                       stack['services']['agent']['volumes'])
         self.assertIn('./assets:/opt/assets:ro', stack['services']['agent']['volumes'])
+        self.assertEqual(stack['services']['agent']['environment']['AGENT_RUNTIME'],
+                         '${AGENT_RUNTIME:-native}')
         recovery = stack['services']['recovery']
         self.assertEqual(recovery['profiles'], ['recovery'])
         self.assertEqual(recovery['restart'], 'no')
@@ -56,13 +58,14 @@ class ConfigurationTests(unittest.TestCase):
         entrypoint = Path(__file__).with_name('entrypoint.sh').read_text()
         self.assertIn('WeChatSetup-3.9.12.51.exe /S', entrypoint)
         self.assertIn('.wechat-3.9.12.51-installed', entrypoint)
-        self.assertLess(entrypoint.index('wine ./injector.exe'), entrypoint.index("wine \"$python\" 'Z:\\opt\\agent\\agent.py'"))
+        self.assertLess(entrypoint.index('wine ./injector.exe'),
+                        entrypoint.index('/opt/agent-venv/bin/python /opt/agent/agent.py'))
         self.assertIn('WCF_HOST=127.0.0.1', entrypoint)
         self.assertIn('WCF injector ready', entrypoint)
+        self.assertIn('AGENT_RUNTIME:-native', entrypoint)
+        self.assertIn('Windows Python fallback', entrypoint)
         self.assertIn('DISCLAIMER.md', entrypoint)
         self.assertIn('/wcf-license-accepted', entrypoint)
-        self.assertLess(entrypoint.index('target="$WINEPREFIX/drive_c/Python312'),
-                        entrypoint.index('if [[ ! -f "$WINEPREFIX/.agent-deps" ]] ||'))
         self.assertNotIn('Install WeChat via VNC', entrypoint)
 
     def test_agent_image_builds_native_wine_injector(self):
@@ -71,6 +74,11 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIn('COPY --from=injector-build /injector.exe', dockerfile)
         self.assertIn('wine64', dockerfile)
         self.assertIn('wine32:i386', dockerfile)
+        self.assertIn('python3 -m venv /opt/agent-venv', dockerfile)
+        self.assertIn('requirements-native.txt', dockerfile)
+        self.assertIn('--no-deps wcferry==39.5.2', dockerfile)
+        self.assertIn('xdotool', dockerfile)
+        self.assertIn('patch_wcferry.py /opt/agent-venv', dockerfile)
         self.assertNotIn('COPY deploy/single-host/assets', dockerfile)
         self.assertNotIn('novnc', dockerfile)
 
