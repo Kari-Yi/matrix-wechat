@@ -1399,12 +1399,31 @@ func (p *Portal) HandleMatrixMessage(sender *User, evt *event.Event) {
 	target := p.Key.UID.Uin
 
 	replyToID := content.RelatesTo.GetReplyTo()
-	// TODO: how to reply
-	var replyMention string
+	var reply *wechat.ReplyInfo
 	if len(replyToID) > 0 {
 		replyToMsg := p.bridge.DB.Message.GetByMXID(replyToID)
 		if replyToMsg != nil && !replyToMsg.IsFakeMsgID() && replyToMsg.Type == database.MsgNormal {
-			replyMention = replyToMsg.Sender.Uin
+			reply = &wechat.ReplyInfo{
+				ID:        replyToMsg.MsgID,
+				Timestamp: replyToMsg.Timestamp.Unix(),
+				Sender:    replyToMsg.Sender.Uin,
+			}
+			if replyEvt, err := p.MainIntent().GetEvent(context.TODO(), p.MXID, replyToID); err != nil {
+				p.log.Warn().Msgf("Failed to get Matrix reply target %s: %v", replyToID, err)
+			} else {
+				_ = replyEvt.Content.ParseRaw(replyEvt.Type)
+				if replyEvt.Type == event.EventEncrypted {
+					if decrypted, err := p.bridge.Crypto.Decrypt(context.TODO(), replyEvt); err != nil {
+						p.log.Warn().Msgf("Failed to decrypt Matrix reply target %s: %v", replyToID, err)
+					} else {
+						replyEvt = decrypted
+						_ = replyEvt.Content.ParseRaw(replyEvt.Type)
+					}
+				}
+				if replyContent, ok := replyEvt.Content.Parsed.(*event.MessageEventContent); ok {
+					reply.Content = replyContent.Body
+				}
+			}
 		}
 	}
 
@@ -1413,6 +1432,7 @@ func (p *Portal) HandleMatrixMessage(sender *User, evt *event.Event) {
 		Timestamp: evt.Timestamp,
 		From:      wechat.User{ID: sender.User.UID.Uin},
 		Chat:      wechat.Chat{ID: target},
+		Reply:     reply,
 	}
 
 	switch content.MsgType {
@@ -1436,13 +1456,6 @@ func (p *Portal) HandleMatrixMessage(sender *User, evt *event.Event) {
 			}
 			mentions = append(mentions, mentionedUIDs...)
 			text = formatted
-		}
-
-		if len(replyMention) > 0 {
-			if info := sender.Client.GetUserInfo(replyMention); info != nil {
-				mentions = append([]string{replyMention}, mentions...)
-				text = fmt.Sprintf("@%s %s", info.Name, text)
-			}
 		}
 
 		if content.MsgType == event.MsgEmote {

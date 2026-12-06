@@ -242,7 +242,9 @@ class WcBackend:
 
     def _hook_path(self, path: str) -> str:
         if os.name == "nt":
-            return path
+            # The Windows client rejects relative media paths. This matters
+            # when the agent itself runs under Wine and ``workdir`` is ``.``.
+            return os.path.abspath(path)
         return _host_to_wine_path(path, os.environ.get("WINEPREFIX", os.path.expanduser("~/.wine")))
 
     # --- lifecycle ---------------------------------------------------------
@@ -543,6 +545,11 @@ class WcBackend:
         target = event.chat.id
         log.info("sending event type=%s chat=%s", protocol.EVENT_NAMES.get(event.type, event.type), target)
         if event.type == protocol.EVENT_TEXT:
+            if event.reply is not None:
+                status = self.wcf.send_xml(
+                    target, self._quote_xml(event), WX_APP)
+                self._require_send_ok(status, "send_xml")
+                return
             # wcferry wants aters as a comma-separated string (or notify@all).
             aters = ",".join(event.mentions) if event.mentions else ""
             status = self.wcf.send_text(event.content, target, aters)
@@ -562,6 +569,42 @@ class WcBackend:
             self._require_send_ok(status, "send_file")
         else:
             raise ValueError(f"cannot send event type {protocol.EVENT_NAMES.get(event.type, event.type)}")
+
+    def _quote_xml(self, event: protocol.Event) -> str:
+        """Build the native WeChat type-57 payload for a quoted reply."""
+        reply = event.reply
+        if reply is None:
+            raise ValueError("quoted reply has no reply metadata")
+
+        display_name = reply.sender
+        try:
+            if event.chat.id.endswith("@chatroom"):
+                display_name = (
+                    self.get_group_member_nickname(event.chat.id, reply.sender)
+                    or display_name)
+            else:
+                info = self.get_user_info(reply.sender)
+                if info is not None:
+                    display_name = info.name or info.remark or display_name
+        except Exception as exc:
+            log.debug("failed to resolve quoted sender %s: %s", reply.sender, exc)
+
+        root = ET.Element("msg")
+        appmsg = ET.SubElement(root, "appmsg", {"appid": "", "sdkver": "0"})
+        ET.SubElement(appmsg, "title").text = event.content
+        ET.SubElement(appmsg, "type").text = "57"
+        refer = ET.SubElement(appmsg, "refermsg")
+        ET.SubElement(refer, "type").text = "1"
+        ET.SubElement(refer, "svrid").text = reply.id
+        ET.SubElement(refer, "fromusr").text = reply.sender
+        ET.SubElement(refer, "chatusr").text = (
+            event.chat.id if event.chat.id.endswith("@chatroom") else "")
+        ET.SubElement(refer, "displayname").text = display_name
+        ET.SubElement(refer, "content").text = reply.content
+        ET.SubElement(refer, "createtime").text = str(reply.ts)
+        ET.SubElement(root, "fromusername").text = self._self
+        ET.SubElement(root, "scene").text = "0"
+        return ET.tostring(root, encoding="unicode")
 
     @staticmethod
     def _require_send_ok(status: int, operation: str) -> None:
@@ -686,22 +729,46 @@ class WcBackend:
     def _fetch_video(self, msg: Any) -> str:
         msgid = int(getattr(msg, "id", 0) or 0)
         extra = getattr(msg, "extra", "") or ""
+        thumb = getattr(msg, "thumb", "") or ""
         local_extra = self._local_path(extra)
-        if extra and not os.path.isfile(local_extra):
-            self._download_status(msg)
-            deadline = time.time() + 20
-            while time.time() < deadline and not os.path.isfile(local_extra):
-                time.sleep(0.5)
-        if extra and os.path.isfile(local_extra):
-            local = _xor_decrypt(local_extra, self.workdir, f"video_{msgid}")
-            log.info("media: xor-decrypt(video) id=%s -> %r", msgid, local)
-            if local:
-                return local
+        local_thumb = self._local_path(thumb)
+        video_path = os.path.splitext(local_thumb)[0] + ".mp4" if local_thumb else ""
+
+        def existing_video() -> str:
+            if video_path and os.path.isfile(video_path):
+                return video_path
+            if local_extra and os.path.isfile(local_extra):
+                if os.path.splitext(local_extra)[1].lower() == ".mp4":
+                    return local_extra
+                local = _xor_decrypt(local_extra, self.workdir, f"video_{msgid}")
+                log.info("media: xor-decrypt(video) id=%s -> %r", msgid, local)
+                if local:
+                    return local
+            return ""
+
+        path = existing_video()
+        if path:
+            return path
+
+        # wcferry.download_video performs os.path.exists() on the Windows
+        # thumbnail path. That cannot work when Python runs natively on Linux,
+        # even though the hook correctly writes into the shared Wine prefix.
         started = time.time()
-        path = self.wcf.download_video(
-            msgid, getattr(msg, "thumb", "") or "", self._hook_path(self.workdir), timeout=30)
-        log.info("media: download_video id=%s -> %r in %.1fs", msgid, path, time.time() - started)
-        return self._local_path(path)
+        try:
+            status = self.wcf.download_attach(msgid, thumb, "")
+        except Exception:
+            log.exception("media: video download failed for msg %s", msgid)
+            return ""
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            path = existing_video()
+            if path:
+                log.info("media: video id=%s -> %r status=%s in %.1fs",
+                         msgid, path, status, time.time() - started)
+                return path
+            time.sleep(0.5)
+        log.warning("media: video id=%s did not arrive (status=%s)", msgid, status)
+        return ""
 
     def _fetch_voice(self, msg: Any) -> str:
         msgid = int(getattr(msg, "id", 0) or 0)

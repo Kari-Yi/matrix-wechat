@@ -357,6 +357,35 @@ class TestParsers(unittest.TestCase):
         b.send_event(ev)
         b.wcf.send_text.assert_called_once_with("hi @you", "room@chatroom", "wxid_x,wxid_y")
 
+    def test_send_event_reply_uses_native_quote_without_at_prefix(self):
+        b = FakeBackend()
+        b._wcf = mock.MagicMock()
+        b._wcf.send_xml.return_value = 0
+        b._wcf.get_chatroom_members.return_value = {"wxid_x": "Alice"}
+        ev = protocol.Event(
+            id="1", timestamp=1,
+            from_user=protocol.User(id="wxid_me"),
+            chat=protocol.Chat(id="room@chatroom", type=protocol.CHAT_GROUP),
+            type=protocol.EVENT_TEXT, content="answer <ok>",
+            reply=protocol.ReplyInfo(
+                id="123456", ts=1700000000, sender="wxid_x",
+                content="question & context"))
+
+        b.send_event(ev)
+
+        b.wcf.send_text.assert_not_called()
+        b.wcf.send_xml.assert_called_once()
+        receiver, payload, xml_type = b.wcf.send_xml.call_args.args
+        self.assertEqual(receiver, "room@chatroom")
+        self.assertEqual(xml_type, 49)
+        root = wc_backend.ET.fromstring(payload)
+        self.assertEqual(root.findtext("appmsg/title"), "answer <ok>")
+        self.assertEqual(root.findtext("appmsg/type"), "57")
+        self.assertEqual(root.findtext("appmsg/refermsg/svrid"), "123456")
+        self.assertEqual(root.findtext("appmsg/refermsg/displayname"), "Alice")
+        self.assertEqual(root.findtext("appmsg/refermsg/content"), "question & context")
+        self.assertFalse((root.findtext("appmsg/title") or "").startswith("@"))
+
     def test_send_event_image_saves_blob(self):
         b = FakeBackend()
         b._wcf = mock.MagicMock()
@@ -374,6 +403,38 @@ class TestParsers(unittest.TestCase):
         with open(local_path, "rb") as f:
             self.assertEqual(f.read(), b"PNG")
         os.remove(local_path)
+
+    def test_hook_media_path_is_absolute(self):
+        b = FakeBackend()
+        path = b._save_blob(
+            protocol.BlobData(binary=b"PNG", name="absolute.png"), "img")
+        hook_path = b._hook_path(path)
+        local_path = b._local_path(hook_path)
+        self.assertTrue(os.path.isabs(local_path))
+        self.addCleanup(lambda: os.path.exists(local_path) and os.remove(local_path))
+
+    def test_fetch_video_uses_download_attach_with_native_path_translation(self):
+        workdir = tempfile.gettempdir()
+        msgid = str(time.time_ns())[:12]
+        thumb = os.path.join(workdir, f"video_{msgid}.jpg")
+        video = os.path.splitext(thumb)[0] + ".mp4"
+        b = wc_backend.WcBackend(workdir=workdir, on_message=lambda e: None)
+        b._wcf = mock.MagicMock()
+
+        def download_attach(received_id, received_thumb, received_extra):
+            self.assertEqual(received_id, int(msgid))
+            self.assertEqual(received_thumb, thumb)
+            self.assertEqual(received_extra, "")
+            with open(video, "wb") as handle:
+                handle.write(b"\x00\x00\x00\x18ftypisom")
+            return 0
+
+        b._wcf.download_attach.side_effect = download_attach
+        msg = FakeMsg(type=43, id=msgid, thumb=thumb)
+
+        self.assertEqual(b._fetch_video(msg), video)
+        b._wcf.download_video.assert_not_called()
+        self.addCleanup(lambda: os.path.exists(video) and os.remove(video))
 
     def test_send_event_sticker_uses_native_operation(self):
         b = FakeBackend()
