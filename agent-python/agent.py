@@ -258,6 +258,7 @@ class Agent:
             return protocol.Response(type=t)
         if t == protocol.REQ_LOGIN_QR:
             if b.is_login():
+                b.ensure_receiving()
                 return protocol.Response(type=t, data=b"")
             if try_resume_saved_login():
                 log.info("confirmed the remembered WeChat account; waiting for login")
@@ -265,6 +266,7 @@ class Agent:
                 while time.monotonic() < deadline:
                     if b.is_login():
                         log.info("remembered WeChat account logged in")
+                        b.ensure_receiving()
                         return protocol.Response(type=t, data=b"")
                     time.sleep(1)
                 return protocol.Response(type=t, error=protocol.ErrorResponse(
@@ -277,7 +279,10 @@ class Agent:
             log.info("WeChatFerry returned no QR URL; capturing the visible login window")
             return protocol.Response(type=t, data=capture_wechat_login_png())
         if t == protocol.REQ_IS_LOGIN:
-            return protocol.Response(type=t, data=b.is_login())
+            logged_in = b.is_login()
+            if logged_in:
+                b.ensure_receiving()
+            return protocol.Response(type=t, data=logged_in)
         if t == protocol.REQ_GET_SELF:
             info = b.get_self()
             if info is None:

@@ -247,6 +247,24 @@ class WcBackend:
             return os.path.abspath(path)
         return _host_to_wine_path(path, os.environ.get("WINEPREFIX", os.path.expanduser("~/.wine")))
 
+    def _install_wine_path_adapter(self, client: Any) -> None:
+        """Let native Python validate paths that the Windows hook can open."""
+        if os.name == "nt" or not hasattr(client, "_process_path"):
+            return
+        process_path = client._process_path
+
+        @functools.wraps(process_path)
+        def process_shared_path(path):
+            if (isinstance(path, str)
+                    and re.match(r"^[A-Za-z]:[\\/]", path)
+                    and os.path.exists(self._local_path(path))):
+                # Keep the Wine path in the RPC request, but validate the
+                # corresponding shared Linux file instead of returning -101.
+                return path
+            return process_path(path)
+
+        client._process_path = process_shared_path
+
     # --- lifecycle ---------------------------------------------------------
 
     @staticmethod
@@ -286,6 +304,7 @@ class WcBackend:
                     return send_request(*args, **kwargs)
 
             self._wcf._send_request = locked_request
+            self._install_wine_path_adapter(self._wcf)
         return self._wcf
 
     def start(self) -> None:
@@ -305,23 +324,11 @@ class WcBackend:
 
     def _pump(self) -> None:
         while not self._stop.is_set():
-            if not self._self:
-                self._refresh_self()
-                if not self._self:
-                    # Leave messages in WCF's queue until login identifies
-                    # the receiver used by the bridge's private portal key.
-                    self._stop.wait(1)
-                    continue
-            if not self._receiving_enabled:
-                try:
-                    self._receiving_enabled = bool(self.wcf.enable_receiving_msg())
-                except Exception:
-                    log.exception("failed to enable WeChat message reception")
-                if not self._receiving_enabled:
-                    log.warning("WeChat message reception is not ready; retrying")
-                    self._stop.wait(2)
-                    continue
-                log.info("WeChat message reception enabled for %s", self._self)
+            if not self.ensure_receiving():
+                # Leave messages in WCF's queue until login identifies the
+                # receiver used by the bridge's private portal key.
+                self._stop.wait(1 if not self._self else 2)
+                continue
             try:
                 msg = self.wcf.get_msg(block=False)
             except queue.Empty:
@@ -336,6 +343,24 @@ class WcBackend:
                 self._media_executor.submit(self._convert_and_push, msg)
             else:
                 self._convert_and_push(msg)
+
+    def ensure_receiving(self) -> bool:
+        """Refresh login identity and enable reception without a restart."""
+        if not self._self:
+            self._refresh_self()
+        if not self._self:
+            return False
+        if self._receiving_enabled:
+            return True
+        try:
+            self._receiving_enabled = bool(self.wcf.enable_receiving_msg())
+        except Exception:
+            log.exception("failed to enable WeChat message reception")
+        if self._receiving_enabled:
+            log.info("WeChat message reception enabled for %s", self._self)
+        else:
+            log.warning("WeChat message reception is not ready; retrying")
+        return self._receiving_enabled
 
     def _convert_and_push(self, msg: Any) -> None:
         try:

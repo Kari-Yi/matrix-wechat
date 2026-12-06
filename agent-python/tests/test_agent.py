@@ -99,6 +99,7 @@ class TestAgentMxidRouting(unittest.TestCase):
         with mock.patch.object(agent, "try_resume_saved_login", return_value=True) as resume:
             resp = a.process_request("@admin:wechat.test", protocol.Request(type=protocol.REQ_LOGIN_QR))
         resume.assert_called_once_with()
+        a.backend.ensure_receiving.assert_called_once_with()
         self.assertEqual(resp.data, b"")
         self.assertIsNone(resp.error)
 
@@ -122,7 +123,19 @@ class TestAgentMxidRouting(unittest.TestCase):
             "@admin:wechat.test", protocol.Request(type=protocol.REQ_LOGIN_QR))
 
         self.assertEqual(resp.data, b"")
+        a.backend.ensure_receiving.assert_called_once_with()
         a.backend.get_login_qr.assert_not_called()
+
+    def test_login_status_enables_reception_after_late_login(self):
+        a = make_agent()
+        a.backend = mock.Mock()
+        a.backend.is_login.return_value = True
+
+        resp = a.process_request(
+            "@admin:wechat.test", protocol.Request(type=protocol.REQ_IS_LOGIN))
+
+        self.assertTrue(resp.data)
+        a.backend.ensure_receiving.assert_called_once_with()
 
     def test_capture_wechat_login_png_uses_window_rectangle(self):
         png_bytes = b"\x89PNG\r\n\x1a\n" + b"x" * 1000

@@ -57,6 +57,25 @@ class TestWinePathMapping(unittest.TestCase):
             wc_backend._host_to_wine_path("/wine/drive_c/tmp/image.png", "/wine"),
             r"C:\tmp\image.png")
 
+    @unittest.skipIf(os.name == "nt", "Linux native client path adapter")
+    def test_wine_path_passes_native_client_file_validation(self):
+        workdir = tempfile.gettempdir()
+        path = os.path.join(workdir, f"wcf_path_{time.time_ns()}.png")
+        with open(path, "wb") as handle:
+            handle.write(b"PNG")
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+
+        class Client:
+            def _process_path(self, candidate):
+                return -101
+
+        backend = wc_backend.WcBackend(workdir=workdir, on_message=lambda e: None)
+        client = Client()
+        backend._install_wine_path_adapter(client)
+        wine_path = backend._hook_path(path)
+
+        self.assertEqual(client._process_path(wine_path), wine_path)
+
 
 class FakeBackend(wc_backend.WcBackend):
     """Backend with stubbed media fetch and no wcferry init."""
