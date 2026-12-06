@@ -378,6 +378,8 @@ class TestParsers(unittest.TestCase):
 
     def test_send_event_reply_uses_native_quote_without_at_prefix(self):
         b = FakeBackend()
+        b.workdir = tempfile.mkdtemp(prefix="matrix-wechat-quote-")
+        self.addCleanup(shutil.rmtree, b.workdir, True)
         b._wcf = mock.MagicMock()
         b._wcf.send_xml.return_value = 0
         b._wcf.get_chatroom_members.return_value = {"wxid_x": "Alice"}
@@ -394,9 +396,11 @@ class TestParsers(unittest.TestCase):
 
         b.wcf.send_text.assert_not_called()
         b.wcf.send_xml.assert_called_once()
-        receiver, payload, xml_type = b.wcf.send_xml.call_args.args
+        receiver, payload, xml_type, thumbnail = b.wcf.send_xml.call_args.args
         self.assertEqual(receiver, "room@chatroom")
         self.assertEqual(xml_type, 49)
+        self.assertTrue(os.path.isfile(b._local_path(thumbnail)))
+        self.assertTrue(thumbnail.endswith(".matrix-wechat-quote.png"))
         root = wc_backend.ET.fromstring(payload)
         self.assertEqual(root.findtext("appmsg/title"), "answer <ok>")
         self.assertEqual(root.findtext("appmsg/type"), "57")

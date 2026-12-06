@@ -79,6 +79,14 @@ _LABEL_RE = re.compile(r'label="([^"]*)"')
 _DESC_RE = re.compile(r'poiname="([^"]*)"|des="([^"]*)"', re.S)
 _REFERMSG_RE = re.compile(r"<refermsg>.*?<content>(.*?)</content>.*?</refermsg>", re.S)
 
+# A valid 1x1 transparent PNG. WeChatFerry's native FUNC_SEND_XML handler
+# constructs std::string directly from the protobuf path field. The official
+# Python client omits that field when no thumbnail is supplied, which leaves a
+# null pointer and makes v39.5.2 throw before it can send type-57 replies.
+_QUOTE_THUMBNAIL = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAA"
+    "BQABpfZFQAAAAABJRU5ErkJggg==")
+
 CONTACTS_CACHE_TTL = 60.0
 AVATAR_CACHE_TTL = 300.0
 MAX_EMBEDDED_AVATAR_BYTES = 1024 * 1024
@@ -571,8 +579,9 @@ class WcBackend:
         log.info("sending event type=%s chat=%s", protocol.EVENT_NAMES.get(event.type, event.type), target)
         if event.type == protocol.EVENT_TEXT:
             if event.reply is not None:
+                thumbnail = self._hook_path(self._quote_thumbnail_path())
                 status = self.wcf.send_xml(
-                    target, self._quote_xml(event), WX_APP)
+                    target, self._quote_xml(event), WX_APP, thumbnail)
                 self._require_send_ok(status, "send_xml")
                 return
             # wcferry wants aters as a comma-separated string (or notify@all).
@@ -630,6 +639,15 @@ class WcBackend:
         ET.SubElement(root, "fromusername").text = self._self
         ET.SubElement(root, "scene").text = "0"
         return ET.tostring(root, encoding="unicode")
+
+    def _quote_thumbnail_path(self) -> str:
+        """Return a real thumbnail path so WCF never receives a null path."""
+        os.makedirs(self.workdir, exist_ok=True)
+        path = os.path.join(self.workdir, ".matrix-wechat-quote.png")
+        if not os.path.isfile(path):
+            with open(path, "wb") as handle:
+                handle.write(_QUOTE_THUMBNAIL)
+        return path
 
     @staticmethod
     def _require_send_ok(status: int, operation: str) -> None:
