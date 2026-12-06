@@ -10,6 +10,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -290,13 +291,18 @@ class TestParsers(unittest.TestCase):
 
     def test_convert_app_quote_inner_type(self):
         xml = ('<msg><appmsg><title>my answer</title><type>57</type>'
-               '<refermsg><displayname>Alice</displayname><content>quoted</content></refermsg></appmsg></msg>')
+               '<refermsg><svrid>778899</svrid><fromusr>wxid_alice</fromusr>'
+               '<displayname>Alice</displayname><content>quoted</content>'
+               '<createtime>1700000123</createtime></refermsg></appmsg></msg>')
         msg = FakeMsg(type=49, content=xml)
         ev = self.b._convert(msg)
         self.assertEqual(ev.type, protocol.EVENT_TEXT)
         self.assertEqual(ev.content, "my answer")
         self.assertIsNotNone(ev.reply)
         self.assertEqual(ev.reply.content, "quoted")
+        self.assertEqual(ev.reply.id, "778899")
+        self.assertEqual(ev.reply.sender, "wxid_alice")
+        self.assertEqual(ev.reply.ts, 1700000123)
 
     def test_convert_app_file_inner_type(self):
         self.b.fetches["file"] = self.b._tmpfile("file", b"PDF", "doc.pdf")
@@ -308,7 +314,7 @@ class TestParsers(unittest.TestCase):
 
     def test_convert_app_reply(self):
         xml = ('<msg><appmsg><title>original question</title>'
-               '<refermsg><displayname>Alice</displayname>'
+               '<refermsg><msgid>112233</msgid><displayname>Alice</displayname>'
                '<content>original question</content></refermsg></appmsg></msg>')
         msg = FakeMsg(type=0x31000031, content="my answer", xml=xml)
         ev = self.b._convert(msg)
@@ -317,6 +323,42 @@ class TestParsers(unittest.TestCase):
         self.assertIsNotNone(ev.reply)
         self.assertEqual(ev.reply.content, "original question")
         self.assertEqual(ev.reply.sender, "Alice")
+        self.assertEqual(ev.reply.id, "112233")
+
+    def test_sent_self_echo_returns_real_wechat_message_id(self):
+        self.b._wcf = mock.MagicMock()
+        self.b._wcf.send_text.return_value = 0
+        self.b._receiving_enabled = True
+        event = protocol.Event(
+            id="$matrix", timestamp=1,
+            from_user=protocol.User(id="wxid_me"),
+            chat=protocol.Chat(id="wxid_other"),
+            type=protocol.EVENT_TEXT, content="outbound")
+
+        timer = threading.Timer(
+            0.01,
+            lambda: self.b._convert(FakeMsg(
+                type=1, id="998877", sender="wxid_me",
+                content="outbound", is_self=True)))
+        timer.start()
+        self.addCleanup(timer.cancel)
+
+        self.assertEqual(self.b.send_event(event), "998877")
+
+    def test_unrelated_self_echo_does_not_claim_pending_text_send(self):
+        event = protocol.Event(
+            id="$matrix", timestamp=1,
+            from_user=protocol.User(id="wxid_me"),
+            chat=protocol.Chat(id="wxid_other"),
+            type=protocol.EVENT_TEXT, content="expected")
+        pending = {"id": "", "ready": threading.Event(), "event": event}
+        self.b._pending_send = pending
+
+        self.assertIsNone(self.b._convert(FakeMsg(
+            type=1, id="1122", sender="wxid_me",
+            content="sent from phone", is_self=True)))
+        self.assertEqual(pending["id"], "")
+        self.assertFalse(pending["ready"].is_set())
 
     def test_convert_app_link(self):
         xml = '<msg><appmsg><title>Example Link</title></appmsg></msg>'

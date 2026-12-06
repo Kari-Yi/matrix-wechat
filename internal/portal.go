@@ -84,6 +84,8 @@ type Portal struct {
 type ReplyInfo struct {
 	MessageID string
 	Sender    types.UID
+	Timestamp int64
+	Content   string
 }
 
 type ConvertedMessage struct {
@@ -325,6 +327,8 @@ func (p *Portal) handleWechatEvent(source *User, msg *wechat.Event) {
 		p.SetReply(converted.Content, &ReplyInfo{
 			MessageID: msg.Reply.ID,
 			Sender:    types.NewUserUID(msg.Reply.Sender),
+			Timestamp: msg.Reply.Timestamp,
+			Content:   msg.Reply.Content,
 		})
 	}
 
@@ -1234,6 +1238,11 @@ func (p *Portal) SetReply(content *event.MessageEventContent, replyTo *ReplyInfo
 		return false
 	}
 	message := p.bridge.DB.Message.GetByMsgID(p.Key, replyTo.MessageID)
+	fallbackByTime := false
+	if message == nil && replyTo.Timestamp > 0 && len(replyTo.Content) > 0 {
+		message = p.bridge.DB.Message.GetClosestByTimestamp(p.Key, replyTo.Timestamp, 30)
+		fallbackByTime = message != nil
+	}
 	if message == nil || message.IsFakeMXID() {
 		return false
 	}
@@ -1250,6 +1259,13 @@ func (p *Portal) SetReply(content *event.MessageEventContent, replyTo *ReplyInfo
 			p.log.Warn().Msgf("Failed to decrypt reply target: %v", err)
 		} else {
 			evt = decryptedEvt
+		}
+	}
+	if fallbackByTime {
+		replyContent, ok := evt.Content.Parsed.(*event.MessageEventContent)
+		if !ok || strings.TrimSpace(replyContent.Body) != strings.TrimSpace(replyTo.Content) {
+			p.log.Debug().Msgf("Timestamp reply fallback did not match quoted content for %s", message.MXID)
+			return false
 		}
 	}
 	content.SetReply(evt)
@@ -1506,12 +1522,14 @@ func (p *Portal) HandleMatrixMessage(sender *User, evt *event.Event) {
 		return
 	}
 
-	msgID := "FAKE::" + strconv.FormatInt(evt.Timestamp, 10)
 	p.log.Debug().Msgf("Sending event %s to WeChat", evt.ID)
-	if _, err := sender.Client.SendEvent(msg); err != nil {
+	if sent, err := sender.Client.SendEvent(msg); err != nil {
 		p.replyFailure(sender, evt, err.Error())
 	} else {
-		// TODO: get msgID from WeChat
+		msgID := "FAKE::" + strconv.FormatInt(evt.Timestamp, 10)
+		if sent != nil && len(sent.ID) > 0 {
+			msgID = sent.ID
+		}
 		p.finishHandling(nil, msgID, time.UnixMilli(evt.Timestamp), sender.UID, evt.ID, database.MsgNormal, database.MsgNoError)
 	}
 }

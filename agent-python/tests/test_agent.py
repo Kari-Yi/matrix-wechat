@@ -65,6 +65,28 @@ class TestAgentMxidRouting(unittest.TestCase):
         resp = a.process_request("@admin:wechat.test", protocol.Request(type=protocol.REQ_CONNECT))
         self.assertIsNone(resp.error)
 
+    def test_send_event_response_uses_real_wechat_message_id(self):
+        a = make_agent()
+        a.backend = mock.Mock()
+        a.backend.send_event.return_value = "998877"
+        request = protocol.Request(type=protocol.REQ_EVENT, data=make_text_event())
+
+        resp = a.process_request("@admin:wechat.test", request)
+
+        self.assertEqual(resp.data.id, "998877")
+        a.backend.send_event.assert_called_once_with(request.data)
+
+    def test_send_event_response_keeps_missing_wechat_id_empty(self):
+        a = make_agent()
+        a.backend = mock.Mock()
+        a.backend.send_event.return_value = ""
+
+        resp = a.process_request(
+            "@admin:wechat.test",
+            protocol.Request(type=protocol.REQ_EVENT, data=make_text_event()))
+
+        self.assertEqual(resp.data.id, "")
+
     def test_login_qr_returns_png(self):
         a = make_agent()
         a.backend = mock.Mock()

@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+
 	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix/id"
 )
@@ -34,6 +35,13 @@ const (
 		FROM message
 		WHERE mxid=$1
 	`
+	getClosestMessageByTimestampQuery = `
+		SELECT chat_uid, chat_receiver, msg_id, mxid, sender, timestamp, sent, type, error
+		FROM message
+		WHERE chat_uid=$1 AND chat_receiver=$2 AND ABS(timestamp-$3) <= $4
+		ORDER BY ABS(timestamp-$3), timestamp DESC
+		LIMIT 1
+	`
 )
 
 func (mq *MessageQuery) GetAll(chat PortalKey) []*Message {
@@ -65,5 +73,14 @@ func (mq *MessageQuery) GetByMXID(mxid id.EventID) *Message {
 		return nil
 	}
 
+	return mq.New().Scan(row)
+}
+
+func (mq *MessageQuery) GetClosestByTimestamp(chat PortalKey, timestamp, maxDelta int64) *Message {
+	row := mq.db.QueryRow(context.TODO(), getClosestMessageByTimestampQuery,
+		chat.UID, chat.Receiver, timestamp, maxDelta)
+	if row == nil {
+		return nil
+	}
 	return mq.New().Scan(row)
 }

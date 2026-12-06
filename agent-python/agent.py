@@ -307,9 +307,9 @@ class Agent:
         if t == protocol.REQ_GET_GROUP_LIST:
             return protocol.Response(type=t, data=b.get_group_list())
         if t == protocol.REQ_EVENT:
-            b.send_event(req.data)
+            sent_id = b.send_event(req.data)
             return protocol.Response(type=t, data=protocol.Event(
-                id=str(int(time.time() * 1000)), timestamp=int(time.time() * 1000),
+                id=sent_id, timestamp=int(time.time() * 1000),
                 from_user=protocol.User(id=""), chat=req.data.chat, type=req.data.type))
         return protocol.Response(type=t, error=protocol.ErrorResponse(
             message=f"unsupported request {protocol.REQ_NAMES.get(t, t)}"))

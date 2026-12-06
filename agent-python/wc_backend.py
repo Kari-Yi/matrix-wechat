@@ -207,19 +207,32 @@ def _xor_decrypt(path: str, out_dir: str, tag: str) -> str:
 
 
 
-def _xml_refermsg(xml: str) -> tuple[str, str]:
-    """Extract (quoted text, quoted sender display name) from a quote xml."""
+def _xml_refermsg(xml: str) -> tuple[str, str, str, int]:
+    """Extract quoted text, sender, server ID and timestamp from quote XML."""
     refer = ""
     sender = ""
+    msgid = ""
+    timestamp = 0
     m = re.search(r"<refermsg>(.*?)</refermsg>", xml, re.S)
     if m:
-        cm = re.search(r"<content>(.*?)</content>", m.group(1), re.S)
+        block = m.group(1)
+        cm = re.search(r"<content>(.*?)</content>", block, re.S)
         if cm:
             refer = cm.group(1)
-        dm = re.search(r"<displayname>(.*?)</displayname>", m.group(1), re.S)
-        if dm:
-            sender = dm.group(1)
-    return refer, sender
+        for tag in ("fromusr", "displayname", "chatusr"):
+            sm = re.search(rf"<{tag}>(.*?)</{tag}>", block, re.S)
+            if sm and sm.group(1):
+                sender = sm.group(1)
+                break
+        for tag in ("svrid", "msgid"):
+            im = re.search(rf"<{tag}>(.*?)</{tag}>", block, re.S)
+            if im and im.group(1):
+                msgid = im.group(1)
+                break
+        tm = re.search(r"<createtime>(\d+)</createtime>", block)
+        if tm:
+            timestamp = int(tm.group(1))
+    return refer, sender, msgid, timestamp
 
 
 class WcBackend:
@@ -237,6 +250,8 @@ class WcBackend:
         # pump keeps delivering text messages.
         self._media_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="media")
         self._history: Dict[str, float] = {}
+        self._pending_send_lock = threading.Lock()
+        self._pending_send: Optional[Dict[str, Any]] = None
         self._self: str = ""
         self._configured_self = self_wxid
         self._contacts: List[Dict[str, Any]] = []
@@ -378,6 +393,23 @@ class WcBackend:
             return
         if event is not None:
             self.on_message(event)
+
+    def _record_sent_echo(self, msg: Any) -> None:
+        """Attach WCF's real server ID to the currently pending bridge send."""
+        msgid = str(getattr(msg, "id", "") or "")
+        if not msgid:
+            return
+        with self._pending_send_lock:
+            pending = self._pending_send
+            if pending is None:
+                return
+            event = pending["event"]
+            if (event.type == protocol.EVENT_TEXT and event.reply is None
+                    and (getattr(msg, "content", "") or "") != event.content):
+                return
+            pending["id"] = msgid
+            pending["ready"].set()
+        log.info("matched sent WeChat echo id=%s", msgid)
 
     def _refresh_self(self) -> None:
         try:
@@ -574,35 +606,46 @@ class WcBackend:
 
     # --- send --------------------------------------------------------------
 
-    def send_event(self, event: protocol.Event) -> None:
+    def send_event(self, event: protocol.Event) -> str:
         target = event.chat.id
         log.info("sending event type=%s chat=%s", protocol.EVENT_NAMES.get(event.type, event.type), target)
-        if event.type == protocol.EVENT_TEXT:
-            if event.reply is not None:
-                thumbnail = self._hook_path(self._quote_thumbnail_path())
-                status = self.wcf.send_xml(
-                    target, self._quote_xml(event), WX_APP, thumbnail)
-                self._require_send_ok(status, "send_xml")
-                return
-            # wcferry wants aters as a comma-separated string (or notify@all).
-            aters = ",".join(event.mentions) if event.mentions else ""
-            status = self.wcf.send_text(event.content, target, aters)
-            if status != 0:
-                raise RuntimeError(f"wcferry send_text failed (status {status})")
-        elif event.type == protocol.EVENT_PHOTO:
-            path = self._save_blob(event.data[0], "img")
-            status = self.wcf.send_image(self._hook_path(path), target)
-            self._require_send_ok(status, "send_image")
-        elif event.type == protocol.EVENT_STICKER:
-            path = self._save_blob(event.data, "emoji")
-            status = self.wcf.send_emotion(self._hook_path(path), target)
-            self._require_send_ok(status, "send_emotion")
-        elif event.type in (protocol.EVENT_VIDEO, protocol.EVENT_FILE):
-            path = self._save_blob(event.data, "file")
-            status = self.wcf.send_file(self._hook_path(path), target)
-            self._require_send_ok(status, "send_file")
-        else:
-            raise ValueError(f"cannot send event type {protocol.EVENT_NAMES.get(event.type, event.type)}")
+        pending = {"id": "", "ready": threading.Event(), "event": event}
+        with self._pending_send_lock:
+            self._pending_send = pending
+        try:
+            if event.type == protocol.EVENT_TEXT:
+                if event.reply is not None:
+                    thumbnail = self._hook_path(self._quote_thumbnail_path())
+                    status = self.wcf.send_xml(
+                        target, self._quote_xml(event), WX_APP, thumbnail)
+                    self._require_send_ok(status, "send_xml")
+                else:
+                    # wcferry wants aters as a comma-separated string (or notify@all).
+                    aters = ",".join(event.mentions) if event.mentions else ""
+                    status = self.wcf.send_text(event.content, target, aters)
+                    if status != 0:
+                        raise RuntimeError(f"wcferry send_text failed (status {status})")
+            elif event.type == protocol.EVENT_PHOTO:
+                path = self._save_blob(event.data[0], "img")
+                status = self.wcf.send_image(self._hook_path(path), target)
+                self._require_send_ok(status, "send_image")
+            elif event.type == protocol.EVENT_STICKER:
+                path = self._save_blob(event.data, "emoji")
+                status = self.wcf.send_emotion(self._hook_path(path), target)
+                self._require_send_ok(status, "send_emotion")
+            elif event.type in (protocol.EVENT_VIDEO, protocol.EVENT_FILE):
+                path = self._save_blob(event.data, "file")
+                status = self.wcf.send_file(self._hook_path(path), target)
+                self._require_send_ok(status, "send_file")
+            else:
+                raise ValueError(f"cannot send event type {protocol.EVENT_NAMES.get(event.type, event.type)}")
+            if self._receiving_enabled:
+                pending["ready"].wait(2.0)
+            return str(pending["id"])
+        finally:
+            with self._pending_send_lock:
+                if self._pending_send is pending:
+                    self._pending_send = None
 
     def _quote_xml(self, event: protocol.Event) -> str:
         """Build the native WeChat type-57 payload for a quoted reply."""
@@ -920,6 +963,7 @@ class WcBackend:
 
         # Drop own messages: no IsSendByPhone flag exists, echoes would duplicate.
         if self._msg_self(msg):
+            self._record_sent_echo(msg)
             return None
 
         if not self._self:
@@ -1082,11 +1126,12 @@ class WcBackend:
             title = _xml_child_text(xml, "title")
             if title:
                 own_text = title
-        refer, sender = _xml_refermsg(xml)
+        refer, sender, msgid, timestamp = _xml_refermsg(xml)
         event.content = own_text
         if refer:
             event.reply = protocol.ReplyInfo(
-                id="", ts=event.timestamp, sender=sender, content=refer)
+                id=msgid, ts=timestamp or (event.timestamp // 1000),
+                sender=sender, content=refer)
 
     def _convert_revoke(self, event: protocol.Event, msg: Any, msgid: str) -> None:
         xml = self._xml_source(msg)
