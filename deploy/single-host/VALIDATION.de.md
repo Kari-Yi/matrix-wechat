@@ -33,9 +33,14 @@
   Momentaufnahme 1,439 GiB statt zuvor 1,918 GiB; das ist keine Kapazitätszusage
 - natives WCF-RPC, Bot-Ping, QR-Bildupload, Windows-Python-Rückfall und
   Wiederverbindung nach reinem Bridge-Neustart bestanden
-- ein neuer angemeldeter Text-/Medien-Rundlauf wurde nicht wiederholt, weil er
-  einen Scan am Smartphone erfordert; die vorhandenen Produktionsnachweise oben
-  bleiben davon unberührt
+- ein angemeldeter Test der nativen Laufzeit am 06.12.2026 bestätigte den
+  WeChat-Fotoempfang nach Matrix, zeigte aber Regressionen beim Matrix-Fotoversand
+  nach WeChat, beim WeChat-Videoempfang nach Matrix und bei nativen Zitaten
+- Korrekturen für absolute ausgehende Medienpfade, native Video-Downloads und
+  Typ-57-Zitate bestehen die automatisierten Linux-Tests; alle drei benötigen
+  noch einen neuen angemeldeten Live-Test, bevor sie als wiederhergestellt gelten
+- die vorhandenen Produktionsnachweise oben bleiben davon unberührt; für die
+  native Laufzeit ist noch keine Funktionsgleichheit nachgewiesen
 
 ## Verbleibende operative Prüfungen
 

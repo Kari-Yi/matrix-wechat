@@ -34,8 +34,14 @@
   not a promised capacity figure
 - native WCF RPC, Matrix bot ping, QR image upload, Windows-Python fallback and
   reconnect after a bridge-only restart all passed
-- a fresh logged-in text/media round trip was not repeated because that requires
-  a phone scan; the existing production round-trip evidence above is unchanged
+- a logged-in native-runtime check on 2026-12-06 passed WeChat-to-Matrix photo
+  reception, but exposed regressions in Matrix-to-WeChat photo sending,
+  WeChat-to-Matrix video reception, and native quoted replies
+- fixes for absolute outbound media paths, native video downloads and type-57
+  quoted replies pass automated Linux tests; all three still require a fresh
+  logged-in live check before they count as restored functionality
+- the existing production round-trip evidence above is unchanged; the native
+  runtime is not yet demonstrated as feature-equivalent
 
 ## Remaining operational checks
 
