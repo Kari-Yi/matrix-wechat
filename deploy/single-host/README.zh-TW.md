@@ -2,6 +2,8 @@
 
 **[English](README.md) · [Deutsch](README.de.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md)**
 
+選用的[文字歷史補匯入](../../agent-python/README.zh-TW.md#實驗性文字歷史補匯入)在 `agent-config.yaml` 中設定，預設關閉。
+
 此部署在一臺 x86_64 Linux 主機上執行 Matrix Appservice 與拆分式 Linux/Wine
 微信代理。Python 預設原生執行於 Linux；只有固定版本的微信用戶端與注入元件
 繼續在 Wine 下執行。部署使用既有 Matrix homeserver。

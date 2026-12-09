@@ -27,6 +27,43 @@ The Linux image uses `requirements-native.txt`, which intentionally excludes
 WeChatFerry's code-generation-only gRPC tools. Direct Windows development and
 the compatibility fallback continue to use `requirements.txt`.
 
+## Experimental text backfill
+
+Backfill is disabled by default. In the agent configuration (single-host:
+`deploy/single-host/agent-config.yaml`), add:
+
+```yaml
+backfill:
+  enabled: true
+  days: 7
+  batch: 100
+```
+
+Restart only the agent after changing this setting. Once logged into WeChat and
+connected to a mapped Matrix user, it queries the existing hook's local
+`MSG*.db` databases. It imports incoming plain text from the last 7 days;
+`days` is limited to 1–30 and `batch` to 1–200 rows per database per scan step
+(steps are at least 5 seconds apart). Group texts require an identifiable
+sender prefix. Outgoing history, media, quoted replies and other message types
+are excluded. Nothing is downloaded from the phone or cloud: history must
+already be present in this desktop profile.
+
+A completed window is scanned again after five minutes, including after a
+restart, to pick up delayed synchronization and retry delivery. The bridge
+uses the original message IDs to suppress messages already stored in its
+database. Keep that database; removing it also removes this deduplication
+history. A WebSocket send is not a Matrix delivery acknowledgment, so this is
+bounded replay, not an exactly-once import guarantee. Scans are read-only and
+use the existing serialized hook connection.
+
+Original timestamps are retained, but historical messages are sent as new
+Matrix events and may notify users; insertion at the original timeline
+position and global ordering across database shards are not guaranteed.
+Set `enabled: false` and restart the agent to stop further imports. This does
+not delete imported events. Logs contain `Text history pass complete` or
+`Text history scan failed`. Automated tests cover SQL paging, retry and
+filtering; a real-profile backfill test is still required.
+
 ## Tests
 
 ```sh

@@ -16,6 +16,14 @@ workdir: ./agent-data
 # A nonempty ID reported by WCF takes priority.
 self_wxid: ""
 
+# Experimental incoming text replay from the local desktop MSG databases.
+# No phone/cloud retrieval, outgoing messages, media or quoted replies.
+# Rechecks the window every five minutes; the bridge deduplicates message IDs.
+backfill:
+  enabled: false
+  days: 7  # Clamped to 1..30.
+  batch: 100  # Rows per database per pass, clamped to 1..200.
+
 log:
   level: info
   # Rotating log file (5 MB x 3). Empty disables file logging.

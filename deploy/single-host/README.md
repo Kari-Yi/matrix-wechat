@@ -2,6 +2,8 @@
 
 **[English](README.md) · [Deutsch](README.de.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md)**
 
+Optional [text history backfill](../../agent-python/README.md#experimental-text-backfill) is configured in `agent-config.yaml` and disabled by default.
+
 This deployment runs the Matrix appservice and a split Linux/Wine WeChat agent
 on one x86_64 Linux host. Python runs natively on Linux by default; only the
 pinned WeChat client and hook remain under Wine. It uses an existing Matrix

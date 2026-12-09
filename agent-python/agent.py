@@ -17,12 +17,14 @@ import logging
 import os
 import subprocess
 import time
+import threading
 from logging.handlers import RotatingFileHandler
 
 import yaml
 
 import protocol
 from wc_backend import WcBackend
+from backfill import TextBackfill
 
 log = logging.getLogger("agent")
 
@@ -172,6 +174,7 @@ def load_config(path: str) -> dict:
         },
         "workdir": cfg.get("workdir", "./agent-data"),
         "self_wxid": cfg.get("self_wxid", ""),
+        "backfill": cfg.get("backfill") or {},
         "log_level": (cfg.get("log") or {}).get("level", "info").lower(),
         "log_file": (cfg.get("log") or {}).get("file")
         or os.path.join(cfg.get("workdir", "./agent-data"), "agent.log"),
@@ -316,14 +319,14 @@ class Agent:
 
     # --- event pushing -----------------------------------------------------
 
-    def push_event(self, event: protocol.Event) -> None:
+    def push_event(self, event: protocol.Event) -> bool:
         """Called from the backend pump thread."""
         if self.ws is None or self.loop is None:
             log.debug("dropping event %s: not connected", event.id)
-            return
+            return False
         if not self.mxid:
             log.warning("dropping event %s: no bridge user mxid known yet", event.id)
-            return
+            return False
         out = protocol.Message(
             mxid=self.mxid,
             type=protocol.MSG_REQUEST,
@@ -334,13 +337,25 @@ class Agent:
         try:
             fut = asyncio.run_coroutine_threadsafe(self.ws.send(out.to_json()), self.loop)
             fut.result(timeout=30)
+            return True
         except Exception as e:
             log.warning("failed to push event %s: %s", event.id, e)
+            return False
+
+    def backfill_loop(self):
+        config = self.cfg.get("backfill", {})
+        importer = TextBackfill(self.backend, self.push_event,
+                                lambda: self.ws is not None and bool(self.mxid),
+                                days=config.get("days", 7), batch=config.get("batch", 100))
+        while not self.backend._stop.wait(5):
+            importer.tick()
 
     def run(self) -> None:
         self.backend = WcBackend(self.cfg["workdir"], self.push_event,
                                  self_wxid=self.cfg.get("self_wxid", ""))
         self.backend.start()
+        if self.cfg.get("backfill", {}).get("enabled", False):
+            threading.Thread(target=self.backfill_loop, name="text-backfill", daemon=True).start()
         asyncio.run(self.connect_loop())
 
 

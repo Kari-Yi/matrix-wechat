@@ -28,6 +28,46 @@ Das Linux-Image verwendet `requirements-native.txt` ohne die nur zur
 Codegenerierung benötigten gRPC-Werkzeuge von WeChatFerry. Direkte
 Windows-Entwicklung und der Rückfallmodus verwenden weiterhin `requirements.txt`.
 
+## Experimenteller Text-Nachholimport
+
+Der Import ist standardmäßig deaktiviert. In der Agent-Konfiguration (Einzelhost:
+`deploy/single-host/agent-config.yaml`) ergänzen:
+
+```yaml
+backfill:
+  enabled: true
+  days: 7
+  batch: 100
+```
+
+Danach nur den Agenten neu starten. Sobald WeChat angemeldet und der Agent einem
+Matrix-Benutzer zugeordnet und verbunden ist, liest er über die bestehende
+Hook-Verbindung lokale `MSG*.db`-Datenbanken. Importiert werden empfangene reine
+Textnachrichten der letzten 7 Tage. `days` wird auf 1–30 und `batch` auf
+1–200 Zeilen je Datenbank und Abfrageschritt begrenzt; zwischen Schritten liegen
+mindestens 5 Sekunden. Gruppentexte benötigen einen erkennbaren Absenderpräfix.
+Eigene gesendete Nachrichten, Medien, Zitatantworten und andere Nachrichtentypen
+werden ausgelassen. Es erfolgt kein Abruf vom Handy oder aus der Cloud: Die
+Nachrichten müssen bereits im Desktop-Profil gespeichert sein.
+
+Nach einem vollständigen Durchlauf wird das Zeitfenster alle fünf Minuten
+erneut geprüft, auch nach Neustarts. Damit werden verspätet synchronisierte
+Nachrichten und fehlgeschlagene Zustellungen erneut versucht. Die Bridge
+erkennt bereits gespeicherte Nachrichten anhand ihrer ursprünglichen IDs.
+Ihre Datenbank muss erhalten bleiben, sonst geht diese Duplikaterkennung
+verloren. Eine WebSocket-Übertragung bestätigt noch keine Matrix-Zustellung;
+dies ist ein begrenzter Wiederholungsimport, keine Garantie exakt einmaliger
+Zustellung. Abfragen sind ausschließlich lesend und verwenden die vorhandene,
+serialisierte Hook-Verbindung.
+
+Die Originalzeitstempel bleiben erhalten. Matrix erhält jedoch neue Ereignisse,
+die Benachrichtigungen auslösen können. Einfügen an der ursprünglichen Position
+und eine globale Reihenfolge über alle Datenbanken werden nicht garantiert.
+Zum Abschalten `enabled: false` setzen und den Agenten neu starten; bereits
+importierte Ereignisse bleiben bestehen. Logs melden `Text history pass complete`
+oder `Text history scan failed`. SQL-Seitenwechsel, Wiederholungen und Filter
+sind automatisiert getestet; der Test mit einem echten Profil steht noch aus.
+
 ## Tests
 
 ```sh

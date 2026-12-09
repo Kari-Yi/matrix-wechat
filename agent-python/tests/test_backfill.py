@@ -1,0 +1,130 @@
+"""Exercise the actual history SQL against SQLite, without a running hook."""
+import os
+import sqlite3
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from backfill import TextBackfill
+
+
+class BackfillTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("CREATE TABLE MSG (localId INTEGER, MsgSvrID INTEGER, "
+                        "CreateTime INTEGER, StrTalker TEXT, StrContent TEXT, "
+                        "Type INTEGER, IsSender INTEGER)")
+        self.sent = []
+        self.backend = SimpleNamespace(_self="self", is_login=lambda: True,
+            wcf=SimpleNamespace(get_dbs=lambda: ["MicroMsg.db", "MSG0.db"],
+                query_sql=lambda db, sql: [dict(row) for row in self.db.execute(sql)]))
+        self.importer = TextBackfill(self.backend, self.deliver, lambda: True, batch=2)
+
+    def deliver(self, event):
+        self.sent.append(event)
+        return True
+
+    def row(self, n, content="hello", talker="peer", kind=1, own=0, ts=999999):
+        self.db.execute("INSERT INTO MSG VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (n, 2692795953794526400 + n, ts, talker, content, kind, own))
+
+    def tick(self, now=1000000):
+        with patch("backfill.time.time", return_value=now):
+            self.importer.tick()
+
+    def test_pagination_with_equal_timestamps_and_exact_ids(self):
+        for n in range(1, 4):
+            self.row(n)
+        self.tick()
+        self.tick(1000005)
+        self.assertEqual([e.id for e in self.sent],
+                         [str(2692795953794526400 + n) for n in range(1, 4)])
+        self.assertEqual(self.sent[0].timestamp, 999999000)
+        self.assertEqual(self.sent[0].chat.id, "self")
+        self.assertEqual(self.sent[0].from_user.id, "peer")
+
+    def test_failed_transport_does_not_advance_cursor(self):
+        self.row(1)
+        self.importer.deliver = lambda event: False
+        self.tick()
+        self.assertEqual(self.importer.cursors, {})
+        self.importer.deliver = self.deliver
+        self.tick(1000005)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_replays_window_and_finds_delayed_history(self):
+        self.row(1)
+        self.tick()
+        self.row(2, ts=999998)
+        self.tick(1000300)
+        self.assertEqual([e.id for e in self.sent],
+                         [str(2692795953794526401), str(2692795953794526402),
+                          str(2692795953794526401)])
+
+    def test_excludes_old_outgoing_and_nontext(self):
+        self.row(1, ts=1)
+        self.row(2, own=1)
+        self.row(3, kind=49)
+        self.tick()
+        self.assertEqual(self.sent, [])
+
+    def test_groups_require_sender_prefix(self):
+        self.row(1, talker="group@chatroom", content="member:\nhello")
+        self.row(2, talker="group@chatroom", content="no sender")
+        self.tick()
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0].from_user.id, "member")
+        self.assertEqual(self.sent[0].chat.id, "group@chatroom")
+        self.assertEqual(self.sent[0].content, "hello")
+
+    def test_waits_for_connection_and_login(self):
+        self.row(1)
+        self.importer.ready = lambda: False
+        self.tick()
+        self.importer.ready = lambda: True
+        self.backend.is_login = lambda: False
+        self.tick(1000005)
+        self.assertEqual(self.sent, [])
+
+    def test_bad_query_result_retries_without_advancing(self):
+        self.backend.wcf.query_sql = lambda *args: None
+        with self.assertLogs("agent.backfill", level="ERROR"):
+            self.tick()
+        self.assertEqual(self.importer.cursors, {})
+        self.assertEqual(self.importer.next_scan, 1000300)
+
+    def test_bounds(self):
+        importer = TextBackfill(None, None, None, days=500, batch=10000)
+        self.assertEqual((importer.days, importer.batch), (30, 200))
+
+    def test_multiple_shards_keep_separate_cursors(self):
+        self.row(1)
+        self.row(2)
+        self.backend.wcf.get_dbs = lambda: ["MSG0.db", "MSG1.db", "MicroMsg.db"]
+        self.tick()
+        self.assertEqual(set(self.importer.cursors), {"MSG0.db", "MSG1.db"})
+        self.assertEqual(len(self.sent), 4)
+
+    def test_restart_replays_without_persistent_delivery_claim(self):
+        self.row(1)
+        self.tick()
+        self.importer = TextBackfill(self.backend, self.deliver, lambda: True)
+        self.tick(1000005)
+        self.assertEqual([e.id for e in self.sent], [str(2692795953794526401)] * 2)
+
+    def test_changed_account_resets_partial_cursor(self):
+        self.row(1)
+        self.row(2)
+        self.tick()
+        self.backend._self = "second"
+        self.tick(1000005)
+        self.assertEqual(len(self.sent), 4)
+        self.assertEqual(self.sent[-1].chat.id, "second")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,6 +2,8 @@
 
 **[English](README.md) · [Deutsch](README.de.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md)**
 
+Der optionale [Text-Nachholimport](../../agent-python/README.de.md#experimenteller-text-nachholimport) wird in `agent-config.yaml` eingerichtet und ist standardmäßig deaktiviert.
+
 Dieses Deployment betreibt den Matrix-Appservice und einen geteilten
 Linux-/Wine-WeChat-Agenten auf einem x86_64-Linux-Host. Python läuft
 standardmäßig nativ unter Linux; nur der festgelegte WeChat-Client und der Hook
