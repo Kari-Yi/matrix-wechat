@@ -264,14 +264,13 @@ class Agent:
                 b.ensure_receiving()
                 return protocol.Response(type=t, data=b"")
             if try_resume_saved_login():
-                log.info("confirmed the remembered WeChat account; waiting for login")
-                deadline = time.monotonic() + 30
-                while time.monotonic() < deadline:
-                    if b.is_login():
-                        log.info("remembered WeChat account logged in")
-                        b.ensure_receiving()
-                        return protocol.Response(type=t, data=b"")
-                    time.sleep(1)
+                # Waiting for the phone here consumes the bridge's entire
+                # request timeout and blocks the WebSocket event loop.
+                if b.is_login():
+                    log.info("remembered WeChat account logged in")
+                    b.ensure_receiving()
+                    return protocol.Response(type=t, data=b"")
+                log.info("remembered WeChat login pending; requesting phone confirmation")
                 return protocol.Response(type=t, error=protocol.ErrorResponse(
                     code="LOGIN_CONFIRMATION_REQUIRED",
                     message=("Saved WeChat account detected and the local login button was pressed. "

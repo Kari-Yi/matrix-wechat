@@ -131,10 +131,17 @@ class TestAgentMxidRouting(unittest.TestCase):
         a.backend.get_login_qr.return_value = ""
         a.backend.is_login.return_value = False
         with mock.patch.object(agent, "try_resume_saved_login", return_value=True), \
-             mock.patch.object(agent.time, "monotonic", side_effect=[0, 31]):
+             mock.patch.object(agent.time, "sleep", side_effect=AssertionError("blocking login")):
             resp = a.process_request("@admin:wechat.test", protocol.Request(type=protocol.REQ_LOGIN_QR))
         self.assertEqual(resp.error.code, "LOGIN_CONFIRMATION_REQUIRED")
         self.assertIn("Confirm the login on your phone", resp.error.message)
+        a.backend.is_login.return_value = True
+        with mock.patch.object(agent, "try_resume_saved_login") as resume:
+            retry = a.process_request("@admin:wechat.test", protocol.Request(type=protocol.REQ_LOGIN_QR))
+        resume.assert_not_called()
+        self.assertIsNone(retry.error)
+        self.assertEqual(retry.data, b"")
+        a.backend.ensure_receiving.assert_called_once_with()
 
     def test_login_qr_returns_immediately_when_already_logged_in(self):
         a = make_agent()
