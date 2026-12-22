@@ -175,6 +175,7 @@ def load_config(path: str) -> dict:
         "workdir": cfg.get("workdir", "./agent-data"),
         "self_wxid": cfg.get("self_wxid", ""),
         "backfill": cfg.get("backfill") or {},
+        "hook_recovery": cfg.get("hook_recovery", True),
         "log_level": (cfg.get("log") or {}).get("level", "info").lower(),
         "log_file": (cfg.get("log") or {}).get("file")
         or os.path.join(cfg.get("workdir", "./agent-data"), "agent.log"),
@@ -354,6 +355,10 @@ class Agent:
     def run(self) -> None:
         self.backend = WcBackend(self.cfg["workdir"], self.push_event,
                                  self_wxid=self.cfg.get("self_wxid", ""))
+        if os.environ.get("WCF_MANAGED_NATIVE") == "1" and self.cfg.get("hook_recovery") is True:
+            from hook_recovery import HookRecovery
+            self.backend.hook_recovery = HookRecovery(self.backend.workdir)
+            log.info("WeChatFerry timeout recovery enabled")
         self.backend.start()
         if self.cfg.get("backfill", {}).get("enabled", False):
             threading.Thread(target=self.backfill_loop, name="text-backfill", daemon=True).start()

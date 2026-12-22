@@ -16,6 +16,10 @@ workdir: ./agent-data
 # A nonempty ID reported by WCF takes priority.
 self_wxid: ""
 
+# Native single-host container only. Restart once after repeated login RPC
+# timeouts. A confirmed logout never triggers recovery.
+hook_recovery: true
+
 # Experimental incoming text replay from the local desktop MSG databases.
 # No phone/cloud retrieval, outgoing messages, media or quoted replies.
 # Rechecks the window every five minutes; the bridge deduplicates message IDs.

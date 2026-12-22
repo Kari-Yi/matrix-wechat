@@ -242,6 +242,7 @@ class WcBackend:
         self.workdir = workdir
         self.on_message = on_message
         self._wcf = None
+        self.hook_recovery = None
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._receiving_enabled = False
@@ -324,13 +325,22 @@ class WcBackend:
             @functools.wraps(send_request)
             def locked_request(*args, **kwargs):
                 with request_lock:
-                    response = send_request(*args, **kwargs)
-                    # WCF 39.5.2 returns an empty protobuf after two timeouts.
-                    # is_login() would otherwise turn the missing field into False.
-                    if args and hasattr(args[0], "func"):
-                        from wcferry.client import wcf_pb2
-                        if args[0].func == wcf_pb2.FUNC_IS_LOGIN and not response.HasField("status"):
+                    if not args or not hasattr(args[0], "func"):
+                        return send_request(*args, **kwargs)
+                    from wcferry.client import wcf_pb2
+                    if args[0].func != wcf_pb2.FUNC_IS_LOGIN:
+                        return send_request(*args, **kwargs)
+                    try:
+                        response = send_request(*args, **kwargs)
+                        # WCF 39.5.2 returns an empty protobuf after two timeouts.
+                        if not response.HasField("status"):
                             raise TimeoutError("WeChatFerry did not return a login status")
+                    except TimeoutError:
+                        if self.hook_recovery:
+                            self.hook_recovery.observe(False)
+                        raise
+                    if self.hook_recovery:
+                        self.hook_recovery.observe(True)
                     return response
 
             self._wcf._send_request = locked_request

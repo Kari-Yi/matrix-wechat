@@ -25,12 +25,15 @@ class TestIdentity(unittest.TestCase):
             wcf_pb2.Response(), wcf_pb2.Response(status=0), wcf_pb2.Response(status=1),
         ]))
         client.is_login = types.MethodType(Wcf.is_login, client)
+        self.backend.hook_recovery = mock.Mock()
         with mock.patch("wcferry.Wcf", return_value=client), \
                 mock.patch.dict(os.environ, {"WCF_HOST": "127.0.0.1"}):
             with self.assertRaises(TimeoutError):
                 self.backend.is_login()
             self.assertFalse(self.backend.is_login())
             self.assertTrue(self.backend.is_login())
+        self.assertEqual(self.backend.hook_recovery.observe.call_args_list,
+                         [mock.call(False), mock.call(True), mock.call(True)])
 
     def setUp(self):
         self.backend = WcBackend(".", lambda event: None)

@@ -72,7 +72,7 @@ if ! grep -q 'WCF injector ready' /tmp/injector.log 2>/dev/null; then
 fi
 if [[ "$runtime" == native ]]; then
     echo 'Starting matrix-wechat agent with native Linux Python.'
-    WCF_HOST=127.0.0.1 /opt/agent-venv/bin/python /opt/agent/agent.py -c /config/agent.yaml &
+    WCF_MANAGED_NATIVE=1 WCF_HOST=127.0.0.1 /opt/agent-venv/bin/python /opt/agent/agent.py -c /config/agent.yaml &
 else
     echo 'Starting matrix-wechat agent with Windows Python fallback.'
     python="$WINEPREFIX/drive_c/Python312/python.exe"
