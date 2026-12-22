@@ -6,6 +6,19 @@ New WeChat voice notes carry the Matrix voice marker plus duration and waveform 
 
 ## Health
 
+The native single-host container enables recovery by default. After at least
+three consecutive unanswered WeChatFerry login probes spanning at least 60
+seconds, the agent exits with code 75. Docker's `restart: unless-stopped`
+restarts the agent, Wine and WeChat. The bridge stays up. Any valid reply,
+including signed out, or a gap over three minutes resets the streak.
+Without probes there is no automatic restart.
+
+The persistent agent work directory holds a `.hook-restart` guard. It clears
+only after 30 minutes and at least two minutes of valid replies. Failure to
+create the guard prevents the restart. Check agent logs for `Hook restart suppressed`.
+WeChat may require phone confirmation after startup. Set `hook_recovery: false`
+in `agent-config.yaml` and restart the agent to disable recovery.
+
 If `ping` reports an unknown login status, the status check failed. Save both
 services' logs before restarting the agent. Retry `ping` after reconnection
 and use `login` if WeChat confirms that you are signed out.

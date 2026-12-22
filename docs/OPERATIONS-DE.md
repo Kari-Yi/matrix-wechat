@@ -6,6 +6,22 @@ Neue WeChat-Sprachnachrichten erhalten eine Matrix-Sprachmarkierung sowie bei er
 
 ## Zustandsprüfung
 
+Im nativen Einzelhost-Container ist die automatische Wiederherstellung
+standardmäßig aktiv. Bleiben mindestens drei aufeinanderfolgende
+WeChatFerry-Statusabfragen über mindestens 60 Sekunden ohne Antwort,
+beendet sich der Agent mit Code 75. Docker startet mit `restart: unless-stopped`
+den Agenten einschließlich Wine und WeChat neu. Die Bridge läuft weiter.
+Eine gültige Antwort, auch „abgemeldet“, oder eine Abfragepause über drei
+Minuten unterbricht die Fehlerfolge. Ohne Statusabfragen erfolgt kein Neustart.
+
+Die Datei `.hook-restart` im persistenten Agent-Arbeitsverzeichnis verhindert
+Neustartschleifen. Der Agent entfernt sie frühestens nach 30 Minuten und erst
+nach mindestens zwei Minuten gültiger Antworten. Kann er die Sperre nicht
+anlegen, startet er nicht automatisch neu. Bei `Hook restart suppressed`
+die Agent-Logs prüfen. Nach einem Neustart kann WeChat eine Handybestätigung
+verlangen. Zum Abschalten `hook_recovery: false` in `agent-config.yaml`
+setzen und den Agenten neu starten.
+
 Meldet `ping` einen unbekannten Anmeldestatus, konnte die Bridge den Status
 nicht abrufen. Vor einem Agent-Neustart die Logs beider Dienste sichern.
 Nach Wiederherstellung der Verbindung erneut `ping` senden. Bei bestätigter
