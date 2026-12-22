@@ -1,6 +1,7 @@
 package wechat
 
 import (
+	"errors"
 	"sync"
 
 	"github.com/rs/zerolog"
@@ -56,14 +57,22 @@ func (wc *WechatClient) LoginWithQRCode() ([]byte, error) {
 }
 
 func (wc *WechatClient) IsLoggedIn() bool {
-	if data, err := wc.requestFunc(wc, &Request{
-		Type: ReqIsLogin,
-	}); err != nil {
+	loggedIn, _ := wc.LoginStatus()
+	return loggedIn
+}
+
+// LoginStatus distinguishes a confirmed logout from an unreachable agent.
+func (wc *WechatClient) LoginStatus() (bool, error) {
+	data, err := wc.requestFunc(wc, &Request{Type: ReqIsLogin})
+	if err != nil {
 		wc.log.Warn().Msgf("Failed to get login status: %v", err)
-		return false
-	} else {
-		return data.(bool)
+		return false, err
 	}
+	loggedIn, ok := data.(bool)
+	if !ok {
+		return false, errors.New("invalid WeChat login status")
+	}
+	return loggedIn, nil
 }
 
 func (wc *WechatClient) GetSelf() *UserInfo {

@@ -323,7 +323,6 @@ func (u *User) SetManagementRoom(roomID id.RoomID) {
 
 func (u *User) failedConnect(err error) {
 	u.log.Warn().Msgf("Error connecting to WeChat: %v", err)
-	u.Client.Disconnect()
 	u.BridgeState.Send(status.BridgeState{
 		StateEvent: status.StateUnknownError,
 		Error:      WechatConnectionFailed,
@@ -337,7 +336,9 @@ func (u *User) Connect() error {
 	u.connLock.Lock()
 	defer u.connLock.Unlock()
 
-	if u.IsLoggedIn() {
+	if loggedIn, err := u.Client.LoginStatus(); err != nil {
+		return err
+	} else if loggedIn {
 		return ErrAlreadyLoggedIn
 	}
 
@@ -650,16 +651,28 @@ func (br *WechatBridge) loadDBUser(dbUser *database.User, mxid *id.UserID) *User
 				clock.Stop()
 			}()
 
-			preStatus := user.Client.IsLoggedIn()
+			preStatus, initialErr := user.Client.LoginStatus()
+			known := initialErr == nil
 
 			for {
 				select {
 				case <-clock.C:
-					status := user.Client.IsLoggedIn()
+					status, err := user.Client.LoginStatus()
+					if err != nil {
+						continue
+					}
+					if !known {
+						preStatus, known = status, true
+						continue
+					}
 					if preStatus != status {
+						body := "WeChat reports that you are signed out. Send `login` to reconnect."
+						if status {
+							body = "WeChat is signed in again."
+						}
 						content := &event.MessageEventContent{
 							MsgType: event.MsgNotice,
-							Body:    fmt.Sprintf("Login status changed from %t to %t", preStatus, status),
+							Body:    body,
 						}
 						preStatus = status
 

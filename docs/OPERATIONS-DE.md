@@ -6,6 +6,11 @@ Neue WeChat-Sprachnachrichten erhalten eine Matrix-Sprachmarkierung sowie bei er
 
 ## Zustandsprüfung
 
+Meldet `ping` einen unbekannten Anmeldestatus, konnte die Bridge den Status
+nicht abrufen. Vor einem Agent-Neustart die Logs beider Dienste sichern.
+Nach Wiederherstellung der Verbindung erneut `ping` senden. Bei bestätigter
+Abmeldung mit `login` fortfahren.
+
 1. Beide Container auf Laufzeit und Neustartschleifen prüfen.
 2. Aktuelle Logs auf WebSocket-, WCF- oder Loginfehler kontrollieren.
 3. Im Botraum `!wechat ping` ausführen.

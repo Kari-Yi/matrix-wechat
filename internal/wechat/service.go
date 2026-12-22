@@ -219,7 +219,7 @@ func (ws *WechatService) request(client *WechatClient, req *Request) (any, error
 
 	conn := ws.getConn(client)
 	if conn == nil {
-		return nil, errors.New("no agent connection avaiable")
+		return nil, ErrWebsocketNotConnected
 	}
 
 	ws.log.Debug().Msgf("Send request message #%d %s", msg.ID, req.Type)
@@ -254,7 +254,8 @@ func (ws *WechatService) removeResponseWaiter(reqID int64, waiter chan<- *Respon
 		delete(ws.requests, reqID)
 	}
 	ws.requestsLock.Unlock()
-	close(waiter)
+	// A late response may already hold this channel after releasing the
+	// read lock. No receiver ranges over it, so let it be garbage collected.
 }
 
 func (ws *WechatService) getConn(client *WechatClient) *Conn {

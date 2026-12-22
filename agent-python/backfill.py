@@ -24,7 +24,13 @@ class TextBackfill:
             return
         self.next_scan = now + 5
         b = self.backend
-        if not b.is_login() or not b._self:
+        try:
+            logged_in = b.is_login()
+        except Exception:
+            log.warning("History paused: WeChat login status unavailable", exc_info=True)
+            self.next_scan = now + 30
+            return
+        if not logged_in or not b._self:
             return
         if self.account != b._self:
             self.account = b._self

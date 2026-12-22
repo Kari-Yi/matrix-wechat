@@ -74,7 +74,8 @@ var cmdLogin = &commands.FullHandler{
 }
 
 func fnLogin(ce *WrappedCommandEvent) {
-	if ce.User.IsLoggedIn() {
+	err := ce.User.Connect()
+	if errors.Is(err, ErrAlreadyLoggedIn) {
 		// QR-less agents (wcferry) already have the account logged in when the
 		// user runs this command. Make sure the WeChat UID is recorded, otherwise
 		// private-chat portalling refuses Matrix->WeChat messages
@@ -86,27 +87,19 @@ func fnLogin(ce *WrappedCommandEvent) {
 		return
 	}
 
-	err := ce.User.Connect()
 	if err != nil {
 		ce.User.log.Error().Msgf("Failed to connect: %v", err)
-		ce.Reply("Failed to connect: %v", err)
+		ce.Reply("Could not reach the WeChat agent or check login status. Try `ping` before retrying login. (%v)", err)
 		return
 	}
 
-	// WeChatFerry-based agents don't support QR login: the account is logged
-	// in directly in the WeChat client window. If the agent already reports
-	// the account as logged in right after connecting, skip the QR flow and
-	// mark the login immediately.
-	if ce.User.IsLoggedIn() {
-		ce.User.MarkLogin()
-		ce.Reply("Login successful.")
-		return
-	}
-
+	// The agent checks for an existing session before requesting a QR code.
 	qrCode, err := ce.User.LoginWtihQRCode()
 	if err != nil {
 		var responseError *wechat.ErrorResponse
-		if errors.As(err, &responseError) && responseError.Code == "LOGIN_CONFIRMATION_REQUIRED" {
+		if errors.Is(err, context.DeadlineExceeded) {
+			ce.Reply("The WeChat agent did not respond to the login request. Check your phone for a pending confirmation, then send `ping`.")
+		} else if errors.As(err, &responseError) && responseError.Code == "LOGIN_CONFIRMATION_REQUIRED" {
 			ce.Reply(responseError.Message)
 		} else {
 			ce.Reply("Failed to start WeChat login: %v", err)
@@ -212,7 +205,9 @@ var cmdPing = &commands.FullHandler{
 }
 
 func fnPing(ce *WrappedCommandEvent) {
-	if ce.User.IsLoggedIn() {
+	if loggedIn, err := ce.User.Client.LoginStatus(); err != nil {
+		ce.Reply("WeChat login status is unknown. Check the agent connection. (%v)", err)
+	} else if loggedIn {
 		ce.Reply("Logged in as %s, connection to WeChat OK (probably)", ce.User.UID.Uin)
 	} else {
 		ce.Reply("You're not logged into WeChat.")

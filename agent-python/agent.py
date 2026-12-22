@@ -241,7 +241,9 @@ class Agent:
     async def handle_request(self, ws, msg: protocol.Message) -> None:
         req: protocol.Request = msg.data
         try:
-            resp = self.process_request(msg.mxid, req)
+            # Keep websocket pings and outbound messages moving during blocking
+            # hook calls. recv_loop still processes requests in order.
+            resp = await asyncio.to_thread(self.process_request, msg.mxid, req)
         except Exception as e:
             log.exception("request %s failed", protocol.REQ_NAMES.get(req.type, req.type))
             resp = protocol.Response(type=req.type, error=protocol.ErrorResponse(message=str(e)))

@@ -20,6 +20,11 @@ class TestIdentity(unittest.TestCase):
         self.addCleanup(self.backend.stop)
         self.backend._wcf = mock.Mock()
 
+    def test_login_timeout_is_not_a_logout(self):
+        self.backend._wcf.is_login.side_effect = TimeoutError("hook unavailable")
+        with self.assertRaises(TimeoutError):
+            self.backend.is_login()
+
     def test_refresh_falls_back_to_profile(self):
         self.backend._wcf.get_self_wxid.return_value = ""
         self.backend._wcf.get_user_info.return_value = {"wxid": "wxid_me"}

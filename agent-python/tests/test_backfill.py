@@ -81,6 +81,20 @@ class BackfillTests(unittest.TestCase):
         self.assertEqual(self.sent[0].chat.id, "group@chatroom")
         self.assertEqual(self.sent[0].content, "hello")
 
+    def test_recovers_after_login_probe_timeout(self):
+        self.row(1)
+
+        def timeout():
+            raise TimeoutError("hook unavailable")
+
+        self.backend.is_login = timeout
+        with self.assertLogs("agent.backfill", level="WARNING"):
+            self.tick()
+        self.assertEqual(self.sent, [])
+        self.backend.is_login = lambda: True
+        self.tick(1000030)
+        self.assertEqual(len(self.sent), 1)
+
     def test_waits_for_connection_and_login(self):
         self.row(1)
         self.importer.ready = lambda: False

@@ -6,6 +6,10 @@ New WeChat voice notes carry the Matrix voice marker plus duration and waveform 
 
 ## Health
 
+If `ping` reports an unknown login status, the status check failed. Save both
+services' logs before restarting the agent. Retry `ping` after reconnection
+and use `login` if WeChat confirms that you are signed out.
+
 1. Check that both containers are running without restart loops.
 2. Review recent logs for WebSocket, WCF or login errors.
 3. Run `!wechat ping` in the bot room.
