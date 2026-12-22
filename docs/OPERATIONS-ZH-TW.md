@@ -1,5 +1,7 @@
 # 維運
 
+新收到的微信語音訊息會加上 Matrix 語音標記，分析成功時也會附上時長和波形。顯示方式取決於用戶端。已傳送至 Matrix 的音訊檔案維持不變。
+
 **[English](OPERATIONS-EN.md) · [Deutsch](OPERATIONS-DE.md) · [简体中文](OPERATIONS-ZH-CN.md) · [繁體中文](OPERATIONS-ZH-TW.md)**
 
 ## 健康檢查

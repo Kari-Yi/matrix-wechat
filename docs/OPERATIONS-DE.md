@@ -1,5 +1,7 @@
 # Betrieb
 
+Neue WeChat-Sprachnachrichten erhalten eine Matrix-Sprachmarkierung sowie bei erfolgreicher Analyse Dauer und Wellenform. Die Darstellung hängt vom Client ab. Bereits zugestellte Audiodateien bleiben unverändert.
+
 **[English](OPERATIONS-EN.md) · [Deutsch](OPERATIONS-DE.md) · [简体中文](OPERATIONS-ZH-CN.md) · [繁體中文](OPERATIONS-ZH-TW.md)**
 
 ## Zustandsprüfung

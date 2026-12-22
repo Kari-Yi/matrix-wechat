@@ -1,5 +1,7 @@
 # Operations
 
+New WeChat voice notes carry the Matrix voice marker plus duration and waveform when analysis succeeds. Display depends on the client. Previously delivered audio files remain unchanged.
+
 **[English](OPERATIONS-EN.md) · [Deutsch](OPERATIONS-DE.md) · [简体中文](OPERATIONS-ZH-CN.md) · [繁體中文](OPERATIONS-ZH-TW.md)**
 
 ## Health

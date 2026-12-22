@@ -1,5 +1,7 @@
 # 运维
 
+新收到的微信语音消息会添加 Matrix 语音标记，分析成功时还会附带时长和波形。显示方式取决于客户端。已发送到 Matrix 的音频文件保持不变。
+
 **[English](OPERATIONS-EN.md) · [Deutsch](OPERATIONS-DE.md) · [简体中文](OPERATIONS-ZH-CN.md) · [繁體中文](OPERATIONS-ZH-TW.md)**
 
 ## 健康检查

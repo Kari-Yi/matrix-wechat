@@ -426,6 +426,9 @@ func (p *Portal) convertWechatMedia(source *User, msg *wechat.Event, intent *app
 		},
 		Body: data.Name + mime.Extension(),
 	}
+	if msg.Type == wechat.EventAudio {
+		setVoiceMetadata(content, binary)
+	}
 	converted.Type = event.EventMessage
 	converted.Content = content
 
