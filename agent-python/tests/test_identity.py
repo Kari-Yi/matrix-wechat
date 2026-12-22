@@ -15,6 +15,23 @@ from wc_backend import WcBackend
 
 
 class TestIdentity(unittest.TestCase):
+    def test_sdk_empty_response_is_not_explicit_logout(self):
+        try:
+            from wcferry.client import Wcf, wcf_pb2
+        except ImportError:
+            self.skipTest("requires the pinned WeChatFerry SDK")
+        self.backend._wcf = None
+        client = types.SimpleNamespace(_send_request=mock.Mock(side_effect=[
+            wcf_pb2.Response(), wcf_pb2.Response(status=0), wcf_pb2.Response(status=1),
+        ]))
+        client.is_login = types.MethodType(Wcf.is_login, client)
+        with mock.patch("wcferry.Wcf", return_value=client), \
+                mock.patch.dict(os.environ, {"WCF_HOST": "127.0.0.1"}):
+            with self.assertRaises(TimeoutError):
+                self.backend.is_login()
+            self.assertFalse(self.backend.is_login())
+            self.assertTrue(self.backend.is_login())
+
     def setUp(self):
         self.backend = WcBackend(".", lambda event: None)
         self.addCleanup(self.backend.stop)

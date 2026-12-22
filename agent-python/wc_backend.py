@@ -324,7 +324,14 @@ class WcBackend:
             @functools.wraps(send_request)
             def locked_request(*args, **kwargs):
                 with request_lock:
-                    return send_request(*args, **kwargs)
+                    response = send_request(*args, **kwargs)
+                    # WCF 39.5.2 returns an empty protobuf after two timeouts.
+                    # is_login() would otherwise turn the missing field into False.
+                    if args and hasattr(args[0], "func"):
+                        from wcferry.client import wcf_pb2
+                        if args[0].func == wcf_pb2.FUNC_IS_LOGIN and not response.HasField("status"):
+                            raise TimeoutError("WeChatFerry did not return a login status")
+                    return response
 
             self._wcf._send_request = locked_request
             self._install_wine_path_adapter(self._wcf)
