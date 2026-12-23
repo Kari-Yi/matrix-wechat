@@ -4,7 +4,8 @@ RUN apk add --no-cache git ca-certificates build-base
 
 WORKDIR /build
 
-COPY ./ .
+COPY go.mod go.sum main.go example-config.yaml docker-run.sh ./
+COPY internal/ ./internal/
 
 RUN set -ex \
 	&& cd /build \
