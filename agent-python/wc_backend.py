@@ -516,11 +516,11 @@ class WcBackend:
             # Avatar support is optional on forks with a different DB schema.
             log.debug("failed to read avatar for %s: %s", wxid, exc)
 
-        # PC WeChat often has no URL row for chatroom composites. The rendered
-        # group image is still cached in Misc.db, so carry the small binary
-        # image through the existing JSON protocol as a data URI. The bridge
-        # decodes it before uploading it to Matrix.
-        if not url and wxid.endswith("@chatroom"):
+        # Official accounts and WeCom contacts may have a local thumbnail
+        # even when the URL is missing or inaccessible outside WeChat.
+        # Keep the URL if the cached data is unusable.
+        business = wxid.startswith("gh_") or wxid.endswith("@openim")
+        if business or (not url and wxid.endswith("@chatroom")):
             sql = ("SELECT smallHeadBuf FROM ContactHeadImg1 "
                    f"WHERE usrName = '{escaped}' LIMIT 1;")
             try:
@@ -538,14 +538,14 @@ class WcBackend:
                             mime = "image/jpeg"
                         else:
                             mime = ""
-                            log.debug("cached group avatar has an unknown format for %s", wxid)
+                            log.debug("cached avatar has an unknown format for %s", wxid)
                         if mime:
                             encoded = base64.b64encode(blob).decode("ascii")
                             url = f"data:{mime};base64,{encoded}"
                     elif isinstance(blob, bytes) and len(blob) > MAX_EMBEDDED_AVATAR_BYTES:
-                        log.warning("ignoring oversized group avatar for %s", wxid)
+                        log.warning("ignoring oversized avatar for %s", wxid)
             except Exception as exc:
-                log.debug("failed to read cached group avatar for %s: %s", wxid, exc)
+                log.debug("failed to read cached avatar for %s: %s", wxid, exc)
         self._avatars[wxid] = (str(url), now)
         return str(url)
 

@@ -4,6 +4,12 @@
 
 **[English](OPERATIONS-EN.md) · [Deutsch](OPERATIONS-DE.md) · [简体中文](OPERATIONS-ZH-CN.md) · [繁體中文](OPERATIONS-ZH-TW.md)**
 
+## 公众号和企业微信头像
+
+查询数据库时，代理优先使用公众号（`gh_`）和企业微信联系人（`@openim`）的本地缩略图，
+没有可用缩略图时使用头像链接。更新后在机器人房间发送 `sync contacts --contact-avatars`
+刷新所有联系人。缓存最长保留五分钟，过期后可以重试。没有本地图片或可访问的链接时无法同步头像。
+
 ## 健康检查
 
 单机原生代理容器默认启用自动恢复。连续至少三次查询微信登录状态无响应，

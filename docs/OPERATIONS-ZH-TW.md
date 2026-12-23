@@ -4,6 +4,12 @@
 
 **[English](OPERATIONS-EN.md) · [Deutsch](OPERATIONS-DE.md) · [简体中文](OPERATIONS-ZH-CN.md) · [繁體中文](OPERATIONS-ZH-TW.md)**
 
+## 公眾號和企業微信頭像
+
+查詢資料庫時，代理優先使用公眾號（`gh_`）和企業微信聯絡人（`@openim`）的本機縮圖，
+沒有可用縮圖時使用頭像連結。更新後在機器人房間傳送 `sync contacts --contact-avatars`
+更新所有聯絡人。快取最長保留五分鐘，到期後可以重試。沒有本機圖片或可存取的連結時無法同步頭像。
+
 ## 健康檢查
 
 單機原生代理容器預設啟用自動復原。連續至少三次查詢微信登入狀態無回應，

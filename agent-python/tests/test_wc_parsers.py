@@ -659,6 +659,34 @@ class TestParsers(unittest.TestCase):
              "SELECT Announcement FROM ChatRoomInfo "
              "WHERE ChatRoomName = 'room@chatroom' LIMIT 1;"))
 
+    def test_business_avatar_prefers_local_thumbnail_and_caches_it(self):
+        image = b"\xff\xd8\xff" + b"business-avatar"
+        for wxid, urls in (("gh_service", []), ("123@openim", [
+                {"bigHeadImgUrl": "https://example.test/expired"}])):
+            with self.subTest(wxid=wxid):
+                b = FakeBackend()
+                b._wcf = mock.MagicMock()
+                b._wcf.get_contacts.return_value = [{"wxid": wxid, "name": "Shop"}]
+                b._wcf.query_sql.side_effect = [urls, [{"smallHeadBuf": image}]]
+                info = b.get_user_info(wxid)
+                self.assertEqual(info.name, "Shop")
+                self.assertEqual(info.avatar, "data:image/jpeg;base64," +
+                                 base64.b64encode(image).decode("ascii"))
+                self.assertEqual(b.get_user_info(wxid).avatar, info.avatar)
+                self.assertEqual(b._wcf.query_sql.call_count, 2)
+                db, sql = b._wcf.query_sql.call_args.args
+                self.assertEqual(db, "Misc.db")
+                self.assertIn("usrName = '" + wxid + "'", sql)
+
+    def test_business_avatar_keeps_url_if_cache_unavailable(self):
+        url = "https://example.test/shop.jpg"
+        for result in ([], [{"smallHeadBuf": b"invalid"}], RuntimeError("no table")):
+            with self.subTest(result=result):
+                b = FakeBackend()
+                b._wcf = mock.MagicMock()
+                b._wcf.query_sql.side_effect = [[{"smallHeadImgUrl": url}], result]
+                self.assertEqual(b._get_avatar("gh_shop"), url)
+
     def test_get_group_info_falls_back_to_cached_avatar(self):
         b = FakeBackend()
         b._wcf = mock.MagicMock()

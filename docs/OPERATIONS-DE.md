@@ -4,6 +4,16 @@ Neue WeChat-Sprachnachrichten erhalten eine Matrix-Sprachmarkierung sowie bei er
 
 **[English](OPERATIONS-EN.md) · [Deutsch](OPERATIONS-DE.md) · [简体中文](OPERATIONS-ZH-CN.md) · [繁體中文](OPERATIONS-ZH-TW.md)**
 
+## Profilbilder von Geschäftskonten
+
+Für offizielle Konten (`gh_`) und WeCom-Kontakte (`@openim`) bevorzugt der
+Agent bei der Datenbankabfrage ein lokales Vorschaubild aus WeChat. Fehlt es,
+verwendet er die verfügbare Bild-URL. Nach dem Update im Botraum
+`sync contacts --contact-avatars` senden. Das aktualisiert alle Kontakte.
+Bei fehlendem Bild bis zu fünf Minuten auf den Ablauf des Agent-Caches warten
+und erneut synchronisieren. Ohne lokale Bilddaten oder erreichbare URL kann
+die Bridge kein Bild übernehmen.
+
 ## Zustandsprüfung
 
 Im nativen Einzelhost-Container ist die automatische Wiederherstellung

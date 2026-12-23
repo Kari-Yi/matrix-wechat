@@ -4,6 +4,14 @@ New WeChat voice notes carry the Matrix voice marker plus duration and waveform 
 
 **[English](OPERATIONS-EN.md) · [Deutsch](OPERATIONS-DE.md) · [简体中文](OPERATIONS-ZH-CN.md) · [繁體中文](OPERATIONS-ZH-TW.md)**
 
+## Business profile pictures
+
+For official accounts (`gh_`) and WeCom contacts (`@openim`), database lookups
+prefer a local WeChat thumbnail and fall back to the available image URL.
+Send `sync contacts --contact-avatars` in the bot room after updating. This
+refreshes all contacts. Allow up to five minutes for cached results to expire
+before retrying. An image requires local data or a reachable URL.
+
 ## Health
 
 The native single-host container enables recovery by default. After at least
