@@ -1,15 +1,7 @@
 ﻿#!/usr/bin/env python3
-"""Infrastruktur-Checks I1-I7 der WeChat-Bridge-Testumgebung.
-
-Auf der Linux-VM ausfuehren (Testinstanz aus setup.sh):
+"""Check Synapse, the bot DM and login status without starting a login.
 
     python3 e2e-check.py <ADMIN_PASSWORD> [SERVER_NAME]
-
-Nur Python-Stdlib (urllib). Prueft:
-  I1 Synapse-Healthcheck, I2/I3 Bridge-Status via Bot-Kommandos,
-  I4 Bot-DM (registration funktioniert -> Bot erreichbar),
-  I5/I6 Agent-Verbindung + WeChat-Login via '!wechat ping'/'!wechat login',
-  I7 QR-Ablehnung via '!wechat login' Fehlermeldung.
 """
 
 import json
@@ -183,33 +175,13 @@ def main():
         print("  Bot: " + reply.strip())
         if "not logged" in reply.lower():
             ok("Bridge + Agent-Kanal funktionieren; WeChat noch nicht eingeloggt")
-        else:
+        elif "logged in as" in reply.lower():
             ok("Bridge + Agent + WeChat-Login OK")
+        else:
+            fail("Anmeldestatus nicht bestätigt: " + reply.strip())
     else:
         fail("keine Bot-Antwort (Bridge/Agent nicht verbunden?)")
         print(bridge_log_tail())
-
-    say("I6 '!wechat login' (QR-loser Flow)")
-    reply = send_cmd("!wechat login")
-    if reply:
-        print("  Bot: " + reply.strip())
-        if "Login successful" in reply:
-            ok("Login markiert (wcferry-Flow)")
-        elif "already logged in" in reply:
-            ok("Bereits eingeloggt")
-        elif "QR login is not supported" in reply:
-            ok("QR wird wie gewollt abgelehnt (Client noch nicht eingeloggt)")
-        elif "no agent connection" in reply:
-            ok("ERWARTET ohne Agent: Bridge meldet fehlende Agent-Verbindung")
-        else:
-            fail("Login nicht erfolgreich: " + reply.strip())
-
-    say("I7 QR-Ablehnung (nur mit verbundenem, aber nicht eingeloggtem Agent)")
-    reply = send_cmd("!wechat login")
-    if reply and "QR login is not supported" in reply:
-        ok("QR wird wie gewollt abgelehnt")
-    else:
-        print("  (uebersprungen/abweichend: %r)" % reply)
 
     say("Bridge-Logs (letzte Zeilen)")
     print(bridge_log_tail())

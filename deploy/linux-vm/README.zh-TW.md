@@ -50,7 +50,7 @@ docker compose restart matrix-wechat
 docker compose down
 ```
 
-## 自動基礎設施檢查（I1–I7）
+## 自動基礎設施檢查（I1–I5）
 
 執行 `setup.sh` 後，使用最後輸出的管理員密碼：
 
@@ -73,7 +73,7 @@ ssh -L 8008:127.0.0.1:8008 USER@VM_IP
   “Homeserver -> bridge connection is not working”；Synapse 必須能在 Docker 網路中存取
   `http://matrix-wechat:17778`。
 - **代理連線：**Linux/Wine 代理連線後，橋接會記錄 WebSocket 連線；在管理房間執行
-  `!wechat is-login` 可回傳微信用戶端登入狀態。
+  `!wechat ping` 可回傳微信用戶端登入狀態。
 
 ## Double Puppeting 測試（T15）
 

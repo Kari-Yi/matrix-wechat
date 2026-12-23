@@ -51,7 +51,7 @@ docker compose restart matrix-wechat     # restart the bridge
 docker compose down                      # stop (data stays in ./data)
 ```
 
-## Automated infra checks (I1–I7)
+## Automated infra checks (I1–I5)
 
 After `setup.sh` (admin password is printed at the end):
 
@@ -74,7 +74,7 @@ ssh -L 8008:127.0.0.1:8008 USER@VM_IP   # then point a Matrix client at http://l
   "Homeserver -> bridge connection is not working"; Synapse must reach
   `http://matrix-wechat:17778` in the Docker network.
 - **Agent connection:** once the Linux/Wine agent connects, the bridge logs the
-  WebSocket connection; `!wechat is-login` in the management room returns the
+  WebSocket connection; `!wechat ping` in the management room returns the
   WeChat client's login state.
 
 ## Double puppeting test (T15)
