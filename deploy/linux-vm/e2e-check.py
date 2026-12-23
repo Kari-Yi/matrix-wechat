@@ -150,6 +150,7 @@ def main():
     else:
         fail("Bot nicht im Raum - registration.yaml nicht aktiv?")
         print(bridge_log_tail())
+        sys.exit(1)
     # Begruessungs-/Management-Notices des Bots abholen, damit !wechat ping
     # nicht mit der Raum-Registrierung verwechselt wird.
     time.sleep(3)
@@ -158,7 +159,7 @@ def main():
         if "_error" not in drain:
             state["since"] = drain.get("next_batch", state["since"])
 
-    # --- I2/I3/I5/I6: Bot-Kommandos -----------------------------------------
+    # --- I2/I3/I5: Bot-Status -----------------------------------------------
     room_q = urllib.parse.quote(room, safe='')
 
     def send_cmd(cmd):
@@ -179,9 +180,11 @@ def main():
             ok("Bridge + Agent + WeChat-Login OK")
         else:
             fail("Anmeldestatus nicht bestätigt: " + reply.strip())
+            sys.exit(1)
     else:
         fail("keine Bot-Antwort (Bridge/Agent nicht verbunden?)")
         print(bridge_log_tail())
+        sys.exit(1)
 
     say("Bridge-Logs (letzte Zeilen)")
     print(bridge_log_tail())
