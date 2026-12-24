@@ -50,15 +50,19 @@ Eigene gesendete Nachrichten, Medien, Zitatantworten und andere Nachrichtentypen
 werden ausgelassen. Es erfolgt kein Abruf vom Handy oder aus der Cloud: Die
 Nachrichten müssen bereits im Desktop-Profil gespeichert sein.
 
-Nach einem vollständigen Durchlauf wird das Zeitfenster alle fünf Minuten
-erneut geprüft, auch nach Neustarts. Damit werden verspätet synchronisierte
-Nachrichten und fehlgeschlagene Zustellungen erneut versucht. Die Bridge
-erkennt bereits gespeicherte Nachrichten anhand ihrer ursprünglichen IDs.
-Ihre Datenbank muss erhalten bleiben, sonst geht diese Duplikaterkennung
-verloren. Eine WebSocket-Übertragung bestätigt noch keine Matrix-Zustellung;
-dies ist ein begrenzter Wiederholungsimport, keine Garantie exakt einmaliger
-Zustellung. Abfragen sind ausschließlich lesend und verwenden die vorhandene,
-serialisierte Hook-Verbindung.
+Fünf Minuten nach jedem Durchlauf prüft der Agent das Zeitfenster erneut auf
+verspätete Nachrichten. Die Bridge bestätigt einen Text erst, wenn sie die
+erfolgreiche Zuordnung zum Matrix-Ereignis in ihrer Datenbank findet. Das gilt
+auch für Duplikate. Diese Datenbank unbedingt behalten. Ein Absturz zwischen
+Matrix-Versand und Speicherung der Zuordnung kann weiterhin Duplikate erzeugen.
+
+Der Agent überspringt bestätigte Nachrichten auch nach Neustarts. Im
+Arbeitsverzeichnis speichert `backfill.sqlite3` die IDs von WeChat-Konto,
+Matrix-Benutzer, Chat, Absender und Nachricht sowie Zeitstempel ohne Textinhalt.
+Bei aktivem Import werden Einträge über 30 Tage stündlich entfernt.
+Fehlen Bestätigungen (etwa bei älteren Bridges) oder ist der Cache nicht
+verfügbar, wiederholt der Agent die Übertragung im eingestellten Zeitfenster.
+Auf den WeChat-Verlauf greift er nur lesend zu.
 
 Die Originalzeitstempel bleiben erhalten. Matrix erhält jedoch neue Ereignisse,
 die Benachrichtigungen auslösen können. Einfügen an der ursprünglichen Position

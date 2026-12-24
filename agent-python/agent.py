@@ -15,6 +15,7 @@ import asyncio
 import io
 import logging
 import os
+import sqlite3
 import subprocess
 import time
 import threading
@@ -24,7 +25,7 @@ import yaml
 
 import protocol
 from wc_backend import WcBackend
-from backfill import TextBackfill
+from backfill import HistoryReceipts, TextBackfill
 
 log = logging.getLogger("agent")
 
@@ -195,6 +196,7 @@ class Agent:
         # pushed WeChat events reach that user. Single-user assumption: one
         # WeChat account, events go to the most recently active bridge user.
         self.mxid: str = ""
+        self.receipts = HistoryReceipts()
 
     # --- websocket ---------------------------------------------------------
 
@@ -235,7 +237,7 @@ class Agent:
                     self.mxid = msg.mxid
                 await self.handle_request(ws, msg)
             elif msg.type == protocol.MSG_RESPONSE:
-                log.debug("unexpected response for #%d", msg.id)
+                self.receipts.accept(msg)
 
     # --- request handling --------------------------------------------------
 
@@ -321,16 +323,17 @@ class Agent:
 
     # --- event pushing -----------------------------------------------------
 
-    def push_event(self, event: protocol.Event) -> bool:
+    def push_event(self, event: protocol.Event, number=0, recipient=None) -> bool:
         """Called from the backend pump thread."""
         if self.ws is None or self.loop is None:
             log.debug("dropping event %s: not connected", event.id)
             return False
-        if not self.mxid:
+        mxid = self.mxid if recipient is None else recipient
+        if not mxid or mxid != self.mxid:
             log.warning("dropping event %s: no bridge user mxid known yet", event.id)
             return False
         out = protocol.Message(
-            mxid=self.mxid,
+            id=number, mxid=mxid,
             type=protocol.MSG_REQUEST,
             data=protocol.Request(type=protocol.REQ_EVENT, data=event))
         log.info("pushing event id=%s type=%s from=%s chat=%s",
@@ -346,10 +349,28 @@ class Agent:
 
     def backfill_loop(self):
         config = self.cfg.get("backfill", {})
-        importer = TextBackfill(self.backend, self.push_event,
+
+        def deliver(event):
+            if self.backend._self != importer.account or self.mxid != target:
+                return False
+            return self.receipts.send(importer.account, target, event, self.push_event)
+
+        importer = TextBackfill(self.backend, deliver,
                                 lambda: self.ws is not None and bool(self.mxid),
                                 days=config.get("days", 7), batch=config.get("batch", 100))
+        try:
+            self.receipts.open(os.path.join(self.backend.workdir, "backfill.sqlite3"))
+        except sqlite3.Error:
+            log.exception("History cache unavailable; using replay only")
+            self.receipts.db = None
         while not self.backend._stop.wait(5):
+            target = self.mxid
+            try:
+                self.receipts.flush()
+            except sqlite3.Error:
+                log.exception("Could not save history confirmations; using replay only")
+                self.receipts.db.close()
+                self.receipts.db = None
             importer.tick()
 
     def run(self) -> None:

@@ -48,13 +48,18 @@ sender prefix. Outgoing history, media, quoted replies and other message types
 are excluded. Nothing is downloaded from the phone or cloud: history must
 already be present in this desktop profile.
 
-A completed window is scanned again after five minutes, including after a
-restart, to pick up delayed synchronization and retry delivery. The bridge
-uses the original message IDs to suppress messages already stored in its
-database. Keep that database; removing it also removes this deduplication
-history. A WebSocket send is not a Matrix delivery acknowledgment, so this is
-bounded replay, not an exactly-once import guarantee. Scans are read-only and
-use the existing serialized hook connection.
+After each pass the agent waits five minutes before rescanning for delayed
+messages. The bridge confirms a text only after finding a successful Matrix
+event mapping in its database, including on duplicate delivery. Keep that
+database. A crash between sending to Matrix and saving the mapping can still
+cause duplicates.
+
+The agent skips confirmed messages across restarts. Its work directory contains
+`backfill.sqlite3` with account, Matrix user, chat, sender and message IDs plus
+timestamps, without message bodies. Hourly cleanup removes entries older than
+30 days while backfill runs. Missing confirmations (including older bridges)
+or an unavailable cache cause replay within the configured window. WeChat
+history queries remain read-only.
 
 Original timestamps are retained, but historical messages are sent as new
 Matrix events and may notify users; insertion at the original timeline

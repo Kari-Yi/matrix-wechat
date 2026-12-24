@@ -217,6 +217,36 @@ class TestAgentMxidRouting(unittest.TestCase):
             t.join(timeout=5)
             loop.close()
 
+    def test_history_receipt_round_trip(self):
+        a = make_agent()
+        a.mxid = "@admin:wechat.test"
+        a.ws = FakeWS()
+        a.receipts.open(":memory:")
+        self.addCleanup(a.receipts.db.close)
+        event = make_text_event()
+
+        async def replies():
+            request = json.loads(a.ws.sent[0])
+            self.assertGreater(request["id"], 0)
+            yield json.dumps({"id": request["id"], "mxid": request["mxid"],
+                              "type": protocol.MSG_RESPONSE,
+                              "data": {"type": protocol.REQ_EVENT, "data": {"id": "77"}}})
+
+        async def exchange(message, number, recipient):
+            a.loop = asyncio.get_running_loop()
+            await asyncio.to_thread(a.push_event, message, number, recipient)
+            await a.recv_loop(replies())
+
+        def push(message, number, recipient):
+            self.assertEqual((number, recipient), (1, a.mxid))
+            asyncio.run(exchange(message, number, recipient))
+            return True
+
+        self.assertTrue(a.receipts.send("self", a.mxid, event, push))
+        a.receipts.flush()
+        self.assertTrue(a.receipts.send("self", a.mxid, event, self.fail))
+        self.assertEqual(len(a.ws.sent), 1)
+
     def test_push_event_dropped_without_mxid(self):
         a = make_agent()
         a.mxid = ""

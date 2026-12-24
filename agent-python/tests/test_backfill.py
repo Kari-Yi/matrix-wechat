@@ -2,12 +2,15 @@
 import os
 import sqlite3
 import sys
+import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from backfill import TextBackfill
+import protocol
+from backfill import HistoryReceipts, TextBackfill
 
 
 class BackfillTests(unittest.TestCase):
@@ -138,6 +141,84 @@ class BackfillTests(unittest.TestCase):
         self.tick(1000005)
         self.assertEqual(len(self.sent), 4)
         self.assertEqual(self.sent[-1].chat.id, "second")
+
+
+class ReceiptTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = os.path.join(directory.name, "backfill.sqlite3")
+        self.restart()
+        self.sent = []
+        self.event = protocol.Event("123", int(time.time()) * 1000, protocol.User("sender"),
+                                    protocol.Chat("room", protocol.CHAT_GROUP),
+                                    protocol.EVENT_TEXT, "private text")
+
+    def restart(self):
+        self.cache = HistoryReceipts()
+        self.cache.open(self.path)
+        self.addCleanup(self.cache.db.close)
+
+    def send(self, account="self", recipient="@me:test", success=True):
+        def push(event, number, mxid):
+            self.sent.append(number)
+            return success
+        return self.cache.send(account, recipient, self.event, push)
+
+    def reply(self, number=1, recipient="@me:test", mid="123", error=None):
+        self.cache.accept(protocol.Message.from_dict({
+            "type": protocol.MSG_RESPONSE, "mxid": recipient, "id": number,
+            "data": {"type": protocol.REQ_EVENT, "data": {"id": mid}, "error": error}}))
+
+    def test_confirmed_survives_restart_and_is_scoped(self):
+        self.send()
+        self.reply()
+        self.cache.flush()
+        self.cache.db.close()
+        self.restart()
+        self.assertTrue(self.send())
+        self.assertEqual(self.sent, [1])
+        self.assertNotIn("private text", str(list(self.cache.db.iterdump())))
+        self.send(account="other")
+        self.send(recipient="@other:test")
+        self.event.chat.id = "other"
+        self.send()
+        self.assertEqual(len(self.sent), 4)
+
+    def test_missing_and_invalid_receipts_replay(self):
+        self.send()
+        self.reply(number=2)
+        self.reply(recipient="@other:test")
+        self.reply(mid="124")
+        self.reply(error={"message": "failed"})
+        self.cache.flush()
+        self.send()
+        self.assertEqual(self.sent, [1, 2])
+        self.reply(number=2)
+        self.cache.flush()
+        self.send()
+        self.assertEqual(self.sent, [1, 2])
+
+    def test_failed_write_and_interrupted_flush_replay(self):
+        self.assertFalse(self.send(success=False))
+        self.reply()
+        self.cache.flush()
+        self.send()
+        self.reply(number=2)
+        self.cache.db.close()
+        self.restart()
+        self.send()
+        self.assertEqual(self.sent, [1, 2, 1])
+
+    def test_expired_receipts_are_removed(self):
+        self.event.timestamp -= 31 * 86400000
+        self.send()
+        self.reply()
+        self.cache.flush()
+        self.cache.prune_at = 0
+        self.cache.flush()
+        self.send()
+        self.assertEqual(self.sent, [1, 2])
 
 
 if __name__ == "__main__":

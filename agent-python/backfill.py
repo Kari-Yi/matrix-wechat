@@ -1,11 +1,97 @@
 """Bounded replay of received desktop text history; Matrix deduplicates IDs."""
+from collections import OrderedDict
 import logging
+import queue
+import sqlite3
+import threading
 import re
 import time
 
 import protocol
 
 log = logging.getLogger("agent.backfill")
+
+
+class HistoryReceipts:
+    """Only the importer accesses SQLite. The websocket thread queues replies."""
+
+    def __init__(self):
+        self.pending = OrderedDict()
+        self.lock = threading.Lock()
+        self.responses = queue.Queue(maxsize=4096)
+        self.sequence = 0
+        self.db = None
+        self.prune_at = 0
+
+    def open(self, path):
+        self.db = sqlite3.connect(path)
+        self.db.execute("CREATE TABLE IF NOT EXISTS delivered ("
+                        "account TEXT, mxid TEXT, chat TEXT, sender TEXT, "
+                        "message TEXT, stamp INTEGER, "
+                        "PRIMARY KEY(account, mxid, chat, sender, message)) WITHOUT ROWID")
+
+    def flush(self):
+        if self.db is None:
+            return
+        now = time.time()
+        recorded = 0
+        with self.db:
+            if now >= self.prune_at:
+                self.db.execute("DELETE FROM delivered WHERE stamp < ?",
+                                (int(now - 30 * 86400) * 1000,))
+                self.prune_at = now + 3600
+            while True:
+                try:
+                    row = self.responses.get_nowait()
+                except queue.Empty:
+                    break
+                recorded += self.db.execute(
+                    "INSERT OR IGNORE INTO delivered VALUES (?,?,?,?,?,?)", row).rowcount
+        if recorded:
+            log.info("Saved %d text history confirmations", recorded)
+
+    def send(self, account, mxid, event, push):
+        key = (account, mxid, event.chat.id, event.from_user.id, event.id)
+        if self.db is None:
+            return push(event, 0, mxid)
+        try:
+            if self.db.execute(
+                    "SELECT 1 FROM delivered WHERE account=? AND mxid=? AND chat=? "
+                    "AND sender=? AND message=?", key).fetchone():
+                return True
+        except sqlite3.Error:
+            log.exception("History cache read failed; using replay only")
+            self.db.close()
+            self.db = None
+            return push(event, 0, mxid)
+        with self.lock:
+            self.sequence += 1
+            number = self.sequence
+            # Legacy bridges never reply. Eviction just permits another replay.
+            if len(self.pending) >= 4096:
+                self.pending.popitem(last=False)
+            self.pending[number] = (*key, event.timestamp)
+        if push(event, number, mxid):
+            return True
+        with self.lock:
+            self.pending.pop(number, None)
+        return False
+
+    def accept(self, msg):
+        response = msg.data
+        if not (isinstance(response, protocol.Response) and not response.error
+                and response.type == protocol.REQ_EVENT
+                and isinstance(response.data, protocol.Event)):
+            return
+        with self.lock:
+            row = self.pending.get(msg.id)
+            if row is None or row[1] != msg.mxid or row[4] != response.data.id:
+                return
+            del self.pending[msg.id]
+        try:
+            self.responses.put_nowait(row)
+        except queue.Full:
+            log.warning("History confirmation queue full; will replay unrecorded IDs")
 
 
 class TextBackfill:
