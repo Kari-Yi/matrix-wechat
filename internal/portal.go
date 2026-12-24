@@ -264,6 +264,14 @@ func (p *Portal) handleWechatRevoke(source *User, message *wechat.Event) {
 	}
 }
 
+func confirmHistory(msg *wechat.Event, stored *database.Message) {
+	if msg.Confirm != nil && stored != nil && stored.Sent && stored.MXID != "" &&
+		!stored.IsFakeMXID() && stored.Type == database.MsgNormal && stored.Error == database.MsgNoError &&
+		stored.MsgID == msg.ID && stored.Sender == types.NewUserUID(msg.From.ID) {
+		msg.Confirm()
+	}
+}
+
 func (p *Portal) handleWechatEvent(source *User, msg *wechat.Event) {
 	if len(p.MXID) == 0 {
 		p.log.Warn().Msgf("handleWechatEvent called even though portal.MXID is empty")
@@ -279,6 +287,7 @@ func (p *Portal) handleWechatEvent(source *User, msg *wechat.Event) {
 		if msg.Type == wechat.EventRevoke {
 			p.handleWechatRevoke(source, msg)
 		} else {
+			confirmHistory(msg, existingMsg)
 			p.log.Debug().Msgf("Not handling %s: message is duplicate", msgID)
 		}
 		return
@@ -342,6 +351,10 @@ func (p *Portal) handleWechatEvent(source *User, msg *wechat.Event) {
 
 	if len(eventID) != 0 {
 		p.finishHandling(existingMsg, msgID, time.UnixMilli(ts), sender, eventID, database.MsgNormal, converted.Error)
+		if msg.Confirm != nil {
+			// Insert logs failures internally. Confirm only a persisted mapping.
+			confirmHistory(msg, p.bridge.DB.Message.GetByMsgID(p.Key, msgID))
+		}
 	}
 }
 

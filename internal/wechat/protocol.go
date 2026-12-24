@@ -31,6 +31,7 @@ type ErrorResponse struct {
 }
 
 type Event struct {
+	Confirm   func()     `json:"-"`
 	ID        string     `json:"id"`
 	ThreadID  string     `json:"thread_id,omitempty"`
 	Timestamp int64      `json:"timestamp"`

@@ -159,7 +159,8 @@ func (ws *WechatService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	ws.connLock.Lock()
-	ws.conns[key] = &Conn{conn: conn}
+	peer := &Conn{conn: conn}
+	ws.conns[key] = peer
 	ws.connLock.Unlock()
 
 	for {
@@ -178,7 +179,18 @@ func (ws *WechatService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				client, ok := ws.clients[msg.MXID]
 				ws.clientsLock.RUnlock()
 				if ok {
-					go client.processFunc(request.Data.(*Event))
+					event := request.Data.(*Event)
+					if msg.ID != 0 && event.Type == EventText {
+						// Reply on the originating socket, even if the agent reconnects.
+						receipt := Message{ID: msg.ID, MXID: msg.MXID, Type: MsgResponse,
+							Data: &Response{Type: RespEvent, Data: &Event{ID: event.ID}}}
+						event.Confirm = func() {
+							if err := peer.sendMessage(&receipt); err != nil {
+								ws.log.Warn().Err(err).Msg("Failed to confirm history event")
+							}
+						}
+					}
+					go client.processFunc(event)
 				} else {
 					ws.log.Warn().Msgf("Dropping event for %s: no receiver", msg.MXID)
 				}
