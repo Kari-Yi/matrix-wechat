@@ -155,6 +155,23 @@ class TestAgentMxidRouting(unittest.TestCase):
         a.backend.ensure_receiving.assert_called_once_with()
         a.backend.get_login_qr.assert_not_called()
 
+    def test_login_waits_for_identity_and_listener(self):
+        a = make_agent()
+        a.backend = mock.Mock()
+        a.backend.is_login.return_value = True
+        a.backend.ensure_receiving.return_value = False
+        for request in (protocol.REQ_IS_LOGIN, protocol.REQ_LOGIN_QR):
+            for identity, detail in (("", "account ID"), ("wxid_me", "listener")):
+                a.backend._self = identity
+                response = a.process_request("@me:test", protocol.Request(type=request))
+                self.assertEqual(response.error.code, "RECEPTION_PENDING")
+                self.assertIn(detail, response.error.message)
+                self.assertIsNone(response.data)
+        a.backend.ensure_receiving.return_value = True
+        response = a.process_request("@me:test", protocol.Request(type=protocol.REQ_IS_LOGIN))
+        self.assertTrue(response.data)
+        self.assertIsNone(response.error)
+
     def test_login_status_enables_reception_after_late_login(self):
         a = make_agent()
         a.backend = mock.Mock()

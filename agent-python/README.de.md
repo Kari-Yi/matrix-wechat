@@ -16,6 +16,8 @@ setzt der Agent ein gemerktes Konto fort und meldet eine erforderliche
 Smartphone-Bestätigung. Für eine neue Sitzung fordert er die Anmeldedaten von
 WeChatFerry an, rendert einen QR-Code als PNG und sendet ihn an Matrix.
 
+Meldet `ping` den Fehler `RECEPTION_PENDING`, ist WeChat angemeldet, aber dem Agenten fehlt die Konto-ID oder er konnte den Empfang noch nicht aktivieren. Er versucht es automatisch erneut. Danach mit `ping` und einer neuen eingehenden Textnachricht prüfen.
+
 ## Direkte Entwicklung unter Windows
 
 1. Die festgelegte WeChat-Version und 64-Bit-Python 3.12 installieren.

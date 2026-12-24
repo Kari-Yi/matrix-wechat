@@ -245,6 +245,7 @@ class WcBackend:
         self.hook_recovery = None
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self._receive_lock = threading.Lock()
         self._receiving_enabled = False
         self._history_lock = threading.Lock()
         # Media downloads (which can block for tens of seconds) run here so the
@@ -386,21 +387,25 @@ class WcBackend:
 
     def ensure_receiving(self) -> bool:
         """Refresh login identity and enable reception without a restart."""
-        if not self._self:
-            self._refresh_self()
-        if not self._self:
-            return False
-        if self._receiving_enabled:
+        if self._receiving_enabled and self._self:
             return True
-        try:
-            self._receiving_enabled = bool(self.wcf.enable_receiving_msg())
-        except Exception:
-            log.exception("failed to enable WeChat message reception")
-        if self._receiving_enabled:
-            log.info("WeChat message reception enabled for %s", self._self)
-        else:
-            log.warning("WeChat message reception is not ready; retrying")
-        return self._receiving_enabled
+        # The pump and a login poll can race to start the same SDK listener.
+        with self._receive_lock:
+            if not self._self:
+                self._refresh_self()
+            if not self._self:
+                return False
+            if self._receiving_enabled:
+                return True
+            try:
+                self._receiving_enabled = bool(self.wcf.enable_receiving_msg())
+            except Exception:
+                log.exception("failed to enable WeChat message reception")
+            if self._receiving_enabled:
+                log.info("WeChat message reception enabled for %s", self._self)
+            else:
+                log.warning("WeChat message reception is not ready; retrying")
+            return self._receiving_enabled
 
     def _convert_and_push(self, msg: Any) -> None:
         try:
@@ -428,17 +433,26 @@ class WcBackend:
             pending["ready"].set()
         log.info("matched sent WeChat echo id=%s", msgid)
 
-    def _refresh_self(self) -> None:
+    def _refresh_self(self) -> str:
         try:
             wxid = self.wcf.get_self_wxid()
-            if not wxid:
+        except Exception as exc:
+            log.debug("Own ID lookup failed (%s); trying profile", type(exc).__name__)
+            wxid = ""
+        if not wxid:
+            try:
                 wxid = (self.wcf.get_user_info() or {}).get("wxid", "")
-            if not wxid and self._configured_self and self.wcf.is_login():
-                wxid = self._configured_self
-            if wxid:
-                self._self = wxid
-        except Exception:
-            pass
+            except Exception as exc:
+                log.debug("Own profile lookup failed (%s)", type(exc).__name__)
+        if not wxid and self._configured_self:
+            try:
+                if self.is_login():
+                    wxid = self._configured_self
+            except Exception as exc:
+                log.debug("Cannot confirm login (%s)", type(exc).__name__)
+        if wxid:
+            self._self = wxid
+        return wxid or ""
 
     # --- read --------------------------------------------------------------
 
@@ -458,15 +472,17 @@ class WcBackend:
             return ""
 
     def get_self(self) -> Optional[protocol.UserInfo]:
-        self._refresh_self()
+        current = self._refresh_self()
         try:
             info = self.wcf.get_user_info()
         except Exception:
-            return None
+            # Profile metadata is optional when the account ID was resolved.
+            info = {}
         info = info or {}
-        self._self = info.get("wxid", "") or self._self
-        if not self._self:
+        current = info.get("wxid", "") or current
+        if not current:
             return None
+        self._self = current
         return protocol.UserInfo(
             id=self._self,
             name=info.get("name") or "",

@@ -45,11 +45,54 @@ class TestIdentity(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.backend.is_login()
 
+    def test_failed_id_rpc_does_not_skip_live_profile(self):
+        self.backend._wcf.get_self_wxid.side_effect = TimeoutError()
+        self.backend._wcf.get_user_info.return_value = {"wxid": "wxid_live"}
+        self.assertTrue(self.backend.ensure_receiving())
+        self.assertEqual(self.backend._self, "wxid_live")
+
+    def test_unavailable_profile_never_bypasses_login_check(self):
+        self.backend._configured_self = "wxid_expected"
+        self.backend._wcf.get_self_wxid.side_effect = TimeoutError()
+        self.backend._wcf.get_user_info.side_effect = TimeoutError()
+        self.backend._wcf.is_login.side_effect = [False, TimeoutError(), True]
+        self.assertFalse(self.backend.ensure_receiving())
+        self.assertFalse(self.backend.ensure_receiving())
+        self.backend._wcf.enable_receiving_msg.assert_not_called()
+        self.assertTrue(self.backend.ensure_receiving())
+        self.assertEqual(self.backend._self, "wxid_expected")
+
+    def test_concurrent_login_and_pump_enable_one_listener(self):
+        self.backend._self = "wxid_live"
+        started = threading.Event()
+        release = threading.Event()
+
+        def enable():
+            started.set()
+            return release.wait(2)
+
+        self.backend._wcf.enable_receiving_msg.side_effect = enable
+        workers = [threading.Thread(target=self.backend.ensure_receiving) for _ in range(2)]
+        workers[0].start()
+        self.assertTrue(started.wait(1))
+        workers[1].start()
+        release.set()
+        for worker in workers:
+            worker.join(3)
+            self.assertFalse(worker.is_alive())
+        self.backend._wcf.enable_receiving_msg.assert_called_once_with()
+
     def test_refresh_falls_back_to_profile(self):
         self.backend._wcf.get_self_wxid.return_value = ""
         self.backend._wcf.get_user_info.return_value = {"wxid": "wxid_me"}
         self.backend._refresh_self()
         self.assertEqual(self.backend._self, "wxid_me")
+
+    def test_failed_lookups_do_not_report_cached_identity(self):
+        self.backend._self = "old"
+        self.backend._wcf.get_self_wxid.side_effect = TimeoutError()
+        self.backend._wcf.get_user_info.side_effect = TimeoutError()
+        self.assertIsNone(self.backend.get_self())
 
     def test_get_self_caches_profile_identity(self):
         self.backend._wcf.get_self_wxid.return_value = ""

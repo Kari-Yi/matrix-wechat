@@ -15,6 +15,8 @@ When a Matrix user runs `!wechat login`, the agent resumes a remembered account
 and reports required phone confirmation. For a fresh session it requests the
 login payload from WeChatFerry, renders it as a PNG and returns it to Matrix.
 
+If `ping` includes `RECEPTION_PENDING`, WeChat reports a login but the agent still needs the account ID or could not enable message reception. It retries automatically. Check `ping` again, then verify delivery with a new incoming text.
+
 ## Direct Windows development
 
 1. Install the pinned WeChat version and 64-bit Python 3.12.

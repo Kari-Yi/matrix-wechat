@@ -260,21 +260,31 @@ class Agent:
     def process_request(self, mxid: str, req: protocol.Request) -> protocol.Response:
         b = self.backend
         t = req.type
+
+        def ready_response(data):
+            if b.ensure_receiving():
+                return protocol.Response(type=t, data=data)
+            reason = ("waiting for the WeChat account ID" if not b._self
+                      else "could not enable the message listener")
+            log.warning("WeChat signed in but reception is pending: %s", reason)
+            return protocol.Response(type=t, error=protocol.ErrorResponse(
+                code="RECEPTION_PENDING",
+                message=f"WeChat is signed in, but reception is pending ({reason}). "
+                        "The agent is retrying. Check again with ping."))
+
         if t == protocol.REQ_CONNECT:
             return protocol.Response(type=t)
         if t == protocol.REQ_DISCONNECT:
             return protocol.Response(type=t)
         if t == protocol.REQ_LOGIN_QR:
             if b.is_login():
-                b.ensure_receiving()
-                return protocol.Response(type=t, data=b"")
+                return ready_response(b"")
             if try_resume_saved_login():
                 # Waiting for the phone here consumes the bridge's entire
                 # request timeout and blocks the WebSocket event loop.
                 if b.is_login():
                     log.info("remembered WeChat account logged in")
-                    b.ensure_receiving()
-                    return protocol.Response(type=t, data=b"")
+                    return ready_response(b"")
                 log.info("remembered WeChat login pending; requesting phone confirmation")
                 return protocol.Response(type=t, error=protocol.ErrorResponse(
                     code="LOGIN_CONFIRMATION_REQUIRED",
@@ -288,8 +298,8 @@ class Agent:
         if t == protocol.REQ_IS_LOGIN:
             logged_in = b.is_login()
             if logged_in:
-                b.ensure_receiving()
-            return protocol.Response(type=t, data=logged_in)
+                return ready_response(True)
+            return protocol.Response(type=t, data=False)
         if t == protocol.REQ_GET_SELF:
             info = b.get_self()
             if info is None:
