@@ -70,9 +70,14 @@ Die Originalzeitstempel bleiben erhalten. Matrix erhält jedoch neue Ereignisse,
 die Benachrichtigungen auslösen können. Einfügen an der ursprünglichen Position
 und eine globale Reihenfolge über alle Datenbanken werden nicht garantiert.
 Zum Abschalten `enabled: false` setzen und den Agenten neu starten; bereits
-importierte Ereignisse bleiben bestehen. Logs melden `Text history pass complete`
-oder `Text history scan failed`. SQL-Seitenwechsel, Wiederholungen und Filter
-sind automatisiert getestet; der Test mit einem echten Profil steht noch aus.
+importierte Ereignisse bleiben bestehen.
+
+`Text history paused` nennt beim Wechsel des Wartegrunds die fehlende
+Voraussetzung (Bridge-Verbindung, Matrix-Benutzer, WeChat-Anmeldung oder Konto-ID).
+`Text history pass complete` zählt übersprungene bestätigte Texte (`cached`)
+und an die Bridge übertragene Texte (`pushed`). Neue Bestätigungen erscheinen
+getrennt als `Saved … text history confirmations`. Ein Durchlauf ohne Übertragung
+belegt nur dann einen Cache-Treffer, wenn `cached` größer als null ist.
 
 ## Tests
 

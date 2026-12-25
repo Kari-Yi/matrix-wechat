@@ -365,8 +365,14 @@ class Agent:
                 return False
             return self.receipts.send(importer.account, target, event, self.push_event)
 
-        importer = TextBackfill(self.backend, deliver,
-                                lambda: self.ws is not None and bool(self.mxid),
+        def wait_reason():
+            if self.ws is None:
+                return "waiting for bridge connection"
+            if not target:
+                return "waiting for Matrix user ID"
+            return None
+
+        importer = TextBackfill(self.backend, deliver, wait_reason,
                                 days=config.get("days", 7), batch=config.get("batch", 100))
         try:
             self.receipts.open(os.path.join(self.backend.workdir, "backfill.sqlite3"))

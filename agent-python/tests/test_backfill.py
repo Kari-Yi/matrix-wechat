@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import protocol
-from backfill import HistoryReceipts, TextBackfill
+from backfill import ALREADY_CONFIRMED, HistoryReceipts, TextBackfill
 
 
 class BackfillTests(unittest.TestCase):
@@ -25,7 +25,7 @@ class BackfillTests(unittest.TestCase):
         self.backend = SimpleNamespace(_self="self", is_login=lambda: True,
             wcf=SimpleNamespace(get_dbs=lambda: ["MicroMsg.db", "MSG0.db"],
                 query_sql=lambda db, sql: [dict(row) for row in self.db.execute(sql)]))
-        self.importer = TextBackfill(self.backend, self.deliver, lambda: True, batch=2)
+        self.importer = TextBackfill(self.backend, self.deliver, lambda: None, batch=2)
 
     def deliver(self, event):
         self.sent.append(event)
@@ -100,12 +100,59 @@ class BackfillTests(unittest.TestCase):
 
     def test_waits_for_connection_and_login(self):
         self.row(1)
-        self.importer.ready = lambda: False
+        self.importer.wait_reason = lambda: "waiting for bridge connection"
         self.tick()
-        self.importer.ready = lambda: True
+        self.importer.wait_reason = lambda: None
         self.backend.is_login = lambda: False
         self.tick(1000005)
         self.assertEqual(self.sent, [])
+
+    def test_wait_reasons_only_logged_on_change(self):
+        self.importer.wait_reason = lambda: "waiting for Matrix user ID"
+        with self.assertLogs("agent.backfill", level="INFO") as logs:
+            self.tick()
+            self.tick()
+            self.importer.wait_reason = lambda: None
+            self.backend.is_login = lambda: False
+            self.tick()
+            self.tick(1000005)
+            self.backend.is_login = lambda: True
+            self.backend._self = ""
+            self.tick(1000010)
+            self.backend._self = "self"
+            self.tick(1000015)
+        output = "\n".join(logs.output)
+        for reason in ("Matrix user ID", "WeChat login", "WeChat account ID", "resumed"):
+            self.assertEqual(output.count(reason), 1)
+
+    def test_restart_counts_seven_cached_texts_across_pages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "history.sqlite3")
+            cache = HistoryReceipts()
+            cache.open(path)
+            for n in range(7):
+                self.row(n)
+                cache.db.execute("INSERT INTO delivered VALUES (?,?,?,?,?,?)",
+                                 ("self", "@me:test", "self", "peer",
+                                  str(2692795953794526400 + n), 999999000))
+            cache.db.commit()
+            cache.db.close()
+            cache = HistoryReceipts()
+            cache.open(path)
+            try:
+                self.importer.deliver = lambda event: cache.send(
+                    "self", "@me:test", event, self.fail)
+                with self.assertLogs("agent.backfill", level="INFO") as logs:
+                    for step in range(4):
+                        self.tick(1000000 + step * 5)
+                self.assertIn("cached=7 pushed=0", logs.output[-1])
+                self.importer.deliver = self.deliver
+                with self.assertLogs("agent.backfill", level="INFO") as logs:
+                    for step in range(4):
+                        self.tick(1000400 + step * 5)
+                self.assertIn("cached=0 pushed=7", logs.output[-1])
+            finally:
+                cache.db.close()
 
     def test_bad_query_result_retries_without_advancing(self):
         self.backend.wcf.query_sql = lambda *args: None
@@ -129,7 +176,7 @@ class BackfillTests(unittest.TestCase):
     def test_restart_replays_without_persistent_delivery_claim(self):
         self.row(1)
         self.tick()
-        self.importer = TextBackfill(self.backend, self.deliver, lambda: True)
+        self.importer = TextBackfill(self.backend, self.deliver, lambda: None)
         self.tick(1000005)
         self.assertEqual([e.id for e in self.sent], [str(2692795953794526401)] * 2)
 
@@ -176,7 +223,7 @@ class ReceiptTests(unittest.TestCase):
         self.cache.flush()
         self.cache.db.close()
         self.restart()
-        self.assertTrue(self.send())
+        self.assertIs(self.send(), ALREADY_CONFIRMED)
         self.assertEqual(self.sent, [1])
         self.assertNotIn("private text", str(list(self.cache.db.iterdump())))
         self.send(account="other")

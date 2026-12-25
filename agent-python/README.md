@@ -67,9 +67,14 @@ Original timestamps are retained, but historical messages are sent as new
 Matrix events and may notify users; insertion at the original timeline
 position and global ordering across database shards are not guaranteed.
 Set `enabled: false` and restart the agent to stop further imports. This does
-not delete imported events. Logs contain `Text history pass complete` or
-`Text history scan failed`. Automated tests cover SQL paging, retry and
-filtering; a real-profile backfill test is still required.
+not delete imported events.
+
+`Text history paused` reports changes in what the agent is waiting for
+(bridge connection, Matrix user, WeChat login or account ID).
+`Text history pass complete` counts previously confirmed texts skipped
+(`cached`) and texts sent to the bridge (`pushed`). New confirmations are
+logged separately as `Saved … text history confirmations`. A pass with no
+sends demonstrates a cache hit only if `cached` is positive.
 
 ## Tests
 

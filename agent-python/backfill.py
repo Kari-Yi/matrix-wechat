@@ -10,6 +10,7 @@ import time
 import protocol
 
 log = logging.getLogger("agent.backfill")
+ALREADY_CONFIRMED = object()
 
 
 class HistoryReceipts:
@@ -58,7 +59,7 @@ class HistoryReceipts:
             if self.db.execute(
                     "SELECT 1 FROM delivered WHERE account=? AND mxid=? AND chat=? "
                     "AND sender=? AND message=?", key).fetchone():
-                return True
+                return ALREADY_CONFIRMED
         except sqlite3.Error:
             log.exception("History cache read failed; using replay only")
             self.db.close()
@@ -95,18 +96,29 @@ class HistoryReceipts:
 
 
 class TextBackfill:
-    def __init__(self, backend, deliver, ready, days=7, batch=100):
-        self.backend, self.deliver, self.ready = backend, deliver, ready
+    def __init__(self, backend, deliver, wait_reason, days=7, batch=100):
+        self.backend, self.deliver, self.wait_reason = backend, deliver, wait_reason
         self.days = max(1, min(int(days), 30))
         self.batch = max(1, min(int(batch), 200))
         self.cursors = {}
         self.account = ""
         self.cutoff = 0
         self.next_scan = 0
+        self.paused = None
+        self.cached = self.pushed = 0
+
+    def pause(self, reason):
+        if self.paused != reason:
+            log.info("Text history paused: %s", reason)
+            self.paused = reason
 
     def tick(self):
         now = time.time()
-        if now < self.next_scan or not self.ready():
+        if now < self.next_scan:
+            return
+        reason = self.wait_reason()
+        if reason:
+            self.pause(reason)
             return
         self.next_scan = now + 5
         b = self.backend
@@ -116,10 +128,18 @@ class TextBackfill:
             log.warning("History paused: WeChat login status unavailable", exc_info=True)
             self.next_scan = now + 30
             return
-        if not logged_in or not b._self:
+        if not logged_in:
+            self.pause("waiting for WeChat login")
             return
+        if not b._self:
+            self.pause("waiting for WeChat account ID")
+            return
+        if self.paused:
+            log.info("Text history resumed")
+            self.paused = None
         if self.account != b._self:
             self.account = b._self
+            self.cached = self.pushed = 0
             self.cursors.clear()
             self.cutoff = int(now) - self.days * 86400
         try:
@@ -141,8 +161,15 @@ class TextBackfill:
                     raise ValueError("History query returned no row list")
                 for row in rows:
                     event = self.event(row)
-                    if event is not None and not self.deliver(event):
-                        return  # retry this row after transport recovery
+                    if event is not None:
+                        result = self.deliver(event)
+                        if not result:
+                            log.warning("Text history delivery interrupted; retrying current row")
+                            return
+                        if result is ALREADY_CONFIRMED:
+                            self.cached += 1
+                        else:
+                            self.pushed += 1
                     self.cursors[database] = (int(row["CreateTime"]), int(row["localId"]))
                 complete = complete and len(rows) < self.batch
             if complete:
@@ -151,7 +178,9 @@ class TextBackfill:
                 self.cursors.clear()
                 self.cutoff = int(now) - self.days * 86400
                 self.next_scan = now + 300
-                log.info("Text history pass complete; replay window=%s days", self.days)
+                log.info("Text history pass complete; replay window=%s days cached=%d pushed=%d",
+                         self.days, self.cached, self.pushed)
+                self.cached = self.pushed = 0
         except Exception:
             log.exception("Text history scan failed; retrying in five minutes")
             self.next_scan = now + 300

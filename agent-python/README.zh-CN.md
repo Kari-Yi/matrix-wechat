@@ -57,8 +57,10 @@ Matrix 用户、会话、发送者和消息的 ID 以及时间戳，不保存正
 保留原始时间戳，但历史消息作为新的 Matrix 事件发送，可能触发通知；
 不保证插入原始时间线位置或跨数据库的全局顺序。
 设置 `enabled: false` 并重启代理可停止补导，不会删除已导入事件。
-日志为 `Text history pass complete` 或 `Text history scan failed`。
-SQL 分页、重试与过滤已有自动化测试，真实账户补导仍需验证。
+`Text history paused` 在等待原因变化时记录所缺条件（桥接连接、Matrix 用户、
+微信登录或账号 ID）。`Text history pass complete` 中的 `cached` 表示跳过的已确认
+文本数，`pushed` 表示发送到桥接的文本数。新确认单独记录为
+`Saved … text history confirmations`。没有发送消息时，只有 `cached` 大于零才能证明命中缓存。
 
 ## 测试
 
