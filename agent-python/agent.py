@@ -373,6 +373,7 @@ class Agent:
             return None
 
         importer = TextBackfill(self.backend, deliver, wait_reason,
+                                quotes=config.get("quotes") is True,
                                 days=config.get("days", 7), batch=config.get("batch", 100))
         try:
             self.receipts.open(os.path.join(self.backend.workdir, "backfill.sqlite3"))

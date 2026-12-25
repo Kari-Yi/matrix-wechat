@@ -37,6 +37,7 @@ Backfill is disabled by default. In the agent configuration (single-host:
 ```yaml
 backfill:
   enabled: true
+  quotes: false
   days: 7
   batch: 100
 ```
@@ -46,9 +47,16 @@ connected to a mapped Matrix user, it queries the existing hook's local
 `MSG*.db` databases. It imports incoming plain text from the last 7 days;
 `days` is limited to 1–30 and `batch` to 1–200 rows per database per scan step
 (steps are at least 5 seconds apart). Group texts require an identifiable
-sender prefix. Outgoing history, media, quoted replies and other message types
+sender prefix. Outgoing history, media and other message types
 are excluded. Nothing is downloaded from the phone or cloud: history must
 already be present in this desktop profile.
+
+Set `quotes: true` to include incoming replies to text (type 49, subtype 57).
+The agent reads XML from `StrContent` or LZ4 blocks from `CompressContent`.
+Quotes require the original text and a valid message ID. If the Matrix
+target is missing, the reply may appear as plain text. `quotes_parsed`
+counts recognized replies including cache hits, and `quotes_skipped` counts
+skipped candidates. Databases without a subtype column remain text-only.
 
 After each pass the agent waits five minutes before rescanning for delayed
 messages. The bridge confirms a text only after finding a successful Matrix

@@ -7,3 +7,4 @@ qrcode[pil]>=8.2,<9
 pynng>=0.9,<1
 requests>=2.32,<3
 protobuf>=5,<8
+lz4>=4.3.3,<5

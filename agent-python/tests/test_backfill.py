@@ -190,6 +190,91 @@ class BackfillTests(unittest.TestCase):
         self.assertEqual(self.sent[-1].chat.id, "second")
 
 
+class QuoteTests(unittest.TestCase):
+    xml = ("<msg><appmsg><type>57</type><title><![CDATA[Antwort & 好]]></title>"
+           "<refermsg><type>1</type><svrid>9007199254740993</svrid>"
+           "<fromusr>alice</fromusr><content>Q &amp; A</content>"
+           "<createtime>999980</createtime></refermsg></appmsg></msg>")
+
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("CREATE TABLE MSG (localId, MsgSvrID, CreateTime, StrTalker, "
+                        "StrContent, Type, IsSender, SubType, CompressContent)")
+        self.sent = []
+        hook = SimpleNamespace(get_dbs=lambda: ["MSG0.db"],
+                               query_sql=lambda db, sql: [dict(r) for r in self.db.execute(sql)])
+        backend = SimpleNamespace(_self="self", is_login=lambda: True, wcf=hook)
+        self.importer = TextBackfill(backend, self.deliver, lambda: None, quotes=True)
+
+    def deliver(self, event):
+        self.sent.append(event)
+        return True
+
+    def row(self, n, content, blob=None, chat="peer", subtype=57, own=0, kind=49):
+        self.db.execute("INSERT INTO MSG VALUES (?,?,999999,?,?,?,?,?,?)",
+                        (n, 100+n, chat, content, kind, own, subtype, blob))
+
+    def tick(self):
+        with patch("backfill.time.time", return_value=1000000):
+            self.importer.tick()
+
+    def test_direct_reply_preserves_ids_and_escaped_content(self):
+        self.row(1, self.xml)
+        self.tick()
+        event, = self.sent
+        self.assertEqual((event.id, event.type, event.content), ("101", protocol.EVENT_TEXT, "Antwort & 好"))
+        self.assertEqual(event.reply.to_dict(), dict(id="9007199254740993", sender="alice",
+                                                   content="Q & A", ts=999980))
+        self.assertEqual(event.mentions, [])
+
+    def test_lz4_and_group_sender(self):
+        import lz4.block
+        blob = lz4.block.compress(self.xml.encode(), store_size=False)
+        self.row(1, "", blob)
+        self.row(2, "member:\n", blob, "room@chatroom")
+        self.row(3, "", blob, "room@chatroom")
+        with self.assertLogs("agent.backfill", level="INFO") as logs:
+            self.tick()
+        self.assertIn("quotes_parsed=2 quotes_skipped=1", logs.output[-1])
+        self.assertEqual([e.from_user.id for e in self.sent], ["peer", "member"])
+        self.assertEqual(self.sent[1].chat.id, "room@chatroom")
+        self.assertEqual(self.sent[1].reply.id, "9007199254740993")
+
+    def test_invalid_or_unrelated_rows_do_not_stop_plain_text(self):
+        self.row(1, "", b"bad")
+        self.row(2, "<msg>")
+        self.row(3, self.xml, subtype=5)
+        self.row(4, self.xml, own=1)
+        self.row(5, self.xml.replace("<type>1<", "<type>3<"))
+        self.row(6, self.xml.replace("9007199254740993", "0"))
+        self.row(7, "plain", kind=1)
+        self.tick()
+        self.assertEqual([e.content for e in self.sent], ["plain"])
+
+    def test_disabled_keeps_plain_text_only(self):
+        self.importer.quotes = False
+        self.row(1, self.xml)
+        self.row(2, "plain", kind=1)
+        self.tick()
+        self.assertEqual([e.content for e in self.sent], ["plain"])
+
+    def test_schema_without_compression(self):
+        self.row(1, self.xml)
+        self.db.execute("ALTER TABLE MSG RENAME COLUMN CompressContent TO Other")
+        self.tick()
+        self.assertEqual(self.sent[0].reply.content, "Q & A")
+
+    def test_no_subtype_keeps_plain_text(self):
+        self.row(1, self.xml)
+        self.row(2, "plain", kind=1)
+        self.db.execute("ALTER TABLE MSG RENAME COLUMN SubType TO Other")
+        with self.assertLogs("agent.backfill", level="WARNING"):
+            self.tick()
+        self.assertEqual([e.content for e in self.sent], ["plain"])
+
+
 class ReceiptTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

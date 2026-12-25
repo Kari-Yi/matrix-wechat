@@ -6,11 +6,46 @@ import sqlite3
 import threading
 import re
 import time
+import xml.etree.ElementTree as ET
 
 import protocol
 
 log = logging.getLogger("agent.backfill")
 ALREADY_CONFIRMED = object()
+MAX_QUOTE = 512 * 1024
+MAX_COMPRESSED = 64 * 1024
+
+
+def quote_text(content, compressed):
+    """Read only type-57 text replies, never forward raw app XML."""
+    if compressed and isinstance(compressed, bytes) and len(compressed) <= MAX_COMPRESSED:
+        import lz4.block
+        try:
+            raw = lz4.block.decompress(compressed, uncompressed_size=MAX_QUOTE)
+            content = raw.rstrip(b"\0").decode("utf-8")
+        except (lz4.block.LZ4BlockError, UnicodeDecodeError):
+            pass  # Some profiles also store the XML in StrContent.
+    if not content or len(content) > MAX_QUOTE or "<!DOCTYPE" in content:
+        return None
+    try:
+        root = ET.fromstring(content.strip())
+    except ET.ParseError:
+        return None
+    app = root if root.tag == "appmsg" else root.find("appmsg")
+    if app is None or app.findtext("type") != "57":
+        return None
+    body = app.findtext("title") or ""
+    ref = app.find("refermsg")
+    if not body.strip() or ref is None or ref.findtext("type", "1") != "1":
+        return None
+    original = ref.findtext("content") or ""
+    mid = ref.findtext("svrid") or ref.findtext("msgid") or ""
+    if not original or not re.fullmatch(r"[1-9][0-9]{0,19}", mid):
+        return None
+    stamp = ref.findtext("createtime") or ""
+    return body, protocol.ReplyInfo(
+        id=mid, content=original, sender=ref.findtext("fromusr") or ref.findtext("displayname") or "",
+        ts=int(stamp) if re.fullmatch(r"[0-9]{1,10}", stamp) else 0)
 
 
 class HistoryReceipts:
@@ -96,7 +131,7 @@ class HistoryReceipts:
 
 
 class TextBackfill:
-    def __init__(self, backend, deliver, wait_reason, days=7, batch=100):
+    def __init__(self, backend, deliver, wait_reason, days=7, batch=100, quotes=False):
         self.backend, self.deliver, self.wait_reason = backend, deliver, wait_reason
         self.days = max(1, min(int(days), 30))
         self.batch = max(1, min(int(batch), 200))
@@ -106,6 +141,32 @@ class TextBackfill:
         self.next_scan = 0
         self.paused = None
         self.cached = self.pushed = 0
+        self.quotes = quotes
+        self.parsed_quotes = self.skipped_quotes = 0
+        self.columns = {}
+
+    def history_query(self, database, ts, local_id):
+        fields = "localId, MsgSvrID, CreateTime, StrTalker, StrContent, Type"
+        types = "Type=1"
+        if self.quotes:
+            if database not in self.columns:
+                try:
+                    info = self.backend.wcf.query_sql(database, "SELECT name FROM pragma_table_info('MSG')")
+                except Exception:
+                    log.warning("History schema lookup failed for %s; retrying next pass", database)
+                    info = []
+                self.columns[database] = {str(r.get("name", "")).lower() for r in info or []}
+                if "subtype" not in self.columns[database]:
+                    log.warning("History quotes unavailable in %s; importing plain text", database)
+            columns = self.columns[database]
+            if "subtype" in columns:
+                types = "(Type=1 OR (Type=49 AND SubType=57))"
+                if "compresscontent" in columns:
+                    fields += (f", CASE WHEN Type=49 AND length(CompressContent)<={MAX_COMPRESSED} "
+                               "THEN CompressContent ELSE X'' END AS QuoteBlob")
+        return (f"SELECT {fields} FROM MSG WHERE {types} AND IsSender=0 AND MsgSvrID>0 "
+                f"AND (CreateTime>{ts} OR (CreateTime={ts} AND localId>{local_id})) "
+                f"ORDER BY CreateTime, localId LIMIT {self.batch}")
 
     def pause(self, reason):
         if self.paused != reason:
@@ -139,6 +200,8 @@ class TextBackfill:
             self.paused = None
         if self.account != b._self:
             self.account = b._self
+            self.parsed_quotes = self.skipped_quotes = 0
+            self.columns.clear()
             self.cached = self.pushed = 0
             self.cursors.clear()
             self.cutoff = int(now) - self.days * 86400
@@ -152,11 +215,7 @@ class TextBackfill:
             complete = True
             for database in databases:
                 ts, local_id = self.cursors.get(database, (self.cutoff, -1))
-                rows = b.wcf.query_sql(database, (
-                    "SELECT localId, MsgSvrID, CreateTime, StrTalker, StrContent "
-                    "FROM MSG WHERE Type=1 AND IsSender=0 AND MsgSvrID>0 "
-                    f"AND (CreateTime>{ts} OR (CreateTime={ts} AND localId>{local_id})) "
-                    f"ORDER BY CreateTime, localId LIMIT {self.batch}"))
+                rows = b.wcf.query_sql(database, self.history_query(database, ts, local_id))
                 if not isinstance(rows, list):
                     raise ValueError("History query returned no row list")
                 for row in rows:
@@ -170,16 +229,24 @@ class TextBackfill:
                             self.cached += 1
                         else:
                             self.pushed += 1
+                    if int(row["Type"]) == 49:
+                        if event is None:
+                            self.skipped_quotes += 1
+                        else:
+                            self.parsed_quotes += 1
                     self.cursors[database] = (int(row["CreateTime"]), int(row["localId"]))
                 complete = complete and len(rows) < self.batch
             if complete:
                 # Revisit the window for delayed phone sync and failed Matrix
                 # delivery. A websocket write is not a Matrix delivery receipt.
                 self.cursors.clear()
+                self.columns.clear()
                 self.cutoff = int(now) - self.days * 86400
                 self.next_scan = now + 300
-                log.info("Text history pass complete; replay window=%s days cached=%d pushed=%d",
-                         self.days, self.cached, self.pushed)
+                log.info("Text history pass complete; replay window=%s days cached=%d pushed=%d "
+                         "quotes_parsed=%d quotes_skipped=%d", self.days, self.cached, self.pushed,
+                         self.parsed_quotes, self.skipped_quotes)
+                self.parsed_quotes = self.skipped_quotes = 0
                 self.cached = self.pushed = 0
         except Exception:
             log.exception("Text history scan failed; retrying in five minutes")
@@ -188,17 +255,27 @@ class TextBackfill:
     def event(self, row):
         talker = str(row["StrTalker"] or "")
         content = str(row["StrContent"] or "")
-        if not talker or not content:
+        if not talker:
             return None
         group = talker.endswith("@chatroom")
         sender = talker
         if group:
             sender, separator, content = content.partition(":\n")
-            if not separator or not sender or any(c.isspace() for c in sender):
+            if not separator or not sender or re.search(r"[\s<>]", sender):
                 return None  # never attribute a group message to the room itself
+        reply = None
+        if int(row["Type"]) == 49:
+            if not self.quotes:
+                return None
+            parsed = quote_text(content, row.get("QuoteBlob"))
+            if not parsed:
+                return None
+            content, reply = parsed
+        if not content:
+            return None
         return protocol.Event(
             id=str(row["MsgSvrID"]), timestamp=int(row["CreateTime"]) * 1000,
             from_user=protocol.User(id=sender),
             chat=protocol.Chat(id=talker if group else self.account,
                                type=protocol.CHAT_GROUP if group else protocol.CHAT_PRIVATE),
-            type=protocol.EVENT_TEXT, content=content)
+            type=protocol.EVENT_TEXT, content=content, reply=reply)

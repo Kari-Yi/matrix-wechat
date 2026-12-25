@@ -12,5 +12,6 @@ PyYAML>=6.0.3,<7
 
 # Render the opaque WeChatFerry login payload for Matrix.
 qrcode[pil]>=8.2,<9
+lz4>=4.3.3,<5
 
 # Transitive dependencies come with wcferry (protobuf>=4.25, pynng, requests).

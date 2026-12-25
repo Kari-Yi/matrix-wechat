@@ -21,10 +21,11 @@ self_wxid: ""
 hook_recovery: true
 
 # Experimental incoming text replay from the local desktop MSG databases.
-# No phone/cloud retrieval, outgoing messages, media or quoted replies.
+# No phone/cloud retrieval, outgoing messages or media.
 # Rechecks the window every five minutes; the bridge deduplicates message IDs.
 backfill:
   enabled: false
+  quotes: false  # Also import incoming type-57 replies to text.
   days: 7  # Clamped to 1..30.
   batch: 100  # Rows per database per pass, clamped to 1..200.
 
