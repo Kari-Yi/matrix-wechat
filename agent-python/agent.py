@@ -334,7 +334,7 @@ class Agent:
     # --- event pushing -----------------------------------------------------
 
     def push_event(self, event: protocol.Event, number=0, recipient=None) -> bool:
-        """Called from the backend pump thread."""
+        """Send a live event or a replay with an explicit recipient."""
         if self.ws is None or self.loop is None:
             log.debug("dropping event %s: not connected", event.id)
             return False
@@ -346,12 +346,16 @@ class Agent:
             id=number, mxid=mxid,
             type=protocol.MSG_REQUEST,
             data=protocol.Request(type=protocol.REQ_EVENT, data=event))
-        log.info("pushing event id=%s type=%s from=%s chat=%s",
-                 event.id, protocol.EVENT_NAMES.get(event.type, event.type),
-                 event.from_user.id, event.chat.id)
         try:
             fut = asyncio.run_coroutine_threadsafe(self.ws.send(out.to_json()), self.loop)
             fut.result(timeout=30)
+            # History can also use request zero when its cache is unavailable.
+            log.info("Event sent to bridge source=%s type=%s reply=%s",
+                     "live" if recipient is None else "history",
+                     protocol.EVENT_NAMES.get(event.type, event.type),
+                     event.reply is not None)
+            log.debug("Sent event id=%s from=%s chat=%s",
+                      event.id, event.from_user.id, event.chat.id)
             return True
         except Exception as e:
             log.warning("failed to push event %s: %s", event.id, e)

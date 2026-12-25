@@ -222,7 +222,10 @@ class TestAgentMxidRouting(unittest.TestCase):
         t = threading.Thread(target=loop.run_forever, daemon=True)
         t.start()
         try:
-            a.push_event(make_text_event())
+            with self.assertLogs(agent.log, level="INFO") as logs:
+                a.push_event(make_text_event())
+            self.assertIn("source=live type=text reply=False", logs.output[0])
+            self.assertNotIn("wxid_peer", logs.output[0])
             self.assertEqual(len(a.ws.sent), 1)
             out = json.loads(a.ws.sent[0])
             self.assertEqual(out["mxid"], "@admin:wechat.test")
@@ -241,6 +244,7 @@ class TestAgentMxidRouting(unittest.TestCase):
         a.receipts.open(":memory:")
         self.addCleanup(a.receipts.db.close)
         event = make_text_event()
+        event.reply = protocol.ReplyInfo(id="42", sender="wxid_peer", content="secret")
 
         async def replies():
             request = json.loads(a.ws.sent[0])
@@ -259,7 +263,11 @@ class TestAgentMxidRouting(unittest.TestCase):
             asyncio.run(exchange(message, number, recipient))
             return True
 
-        self.assertTrue(a.receipts.send("self", a.mxid, event, push))
+        with self.assertLogs(agent.log, level="INFO") as logs:
+            self.assertTrue(a.receipts.send("self", a.mxid, event, push))
+        self.assertIn("source=history type=text reply=True", logs.output[0])
+        self.assertNotIn("secret", logs.output[0])
+        self.assertNotIn("wxid_peer", logs.output[0])
         a.receipts.flush()
         self.assertTrue(a.receipts.send("self", a.mxid, event, self.fail))
         self.assertEqual(len(a.ws.sent), 1)

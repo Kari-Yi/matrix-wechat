@@ -61,6 +61,10 @@ als einfacher Text erscheinen. `quotes_parsed` zählt erkannte Antworten einschl
 Cache-Treffern, `quotes_skipped` übersprungene Kandidaten. Bei fehlender
 Untertyp-Spalte bleibt der Import auf einfache Texte beschränkt.
 
+Im Agentenlog kennzeichnet `source=history type=text reply=True` eine nachgeholte
+Zitatantwort, `source=live` eine Live-Übertragung. Diese Meldung bestätigt nur
+den WebSocket-Versand. Prüfe in Element, ob die Antwort zum Original führt.
+
 Fünf Minuten nach jedem Durchlauf prüft der Agent das Zeitfenster erneut auf
 verspätete Nachrichten. Die Bridge bestätigt einen Text erst, wenn sie die
 erfolgreiche Zuordnung zum Matrix-Ereignis in ihrer Datenbank findet. Das gilt

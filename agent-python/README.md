@@ -58,6 +58,10 @@ target is missing, the reply may appear as plain text. `quotes_parsed`
 counts recognized replies including cache hits, and `quotes_skipped` counts
 skipped candidates. Databases without a subtype column remain text-only.
 
+In the agent log, `source=history type=text reply=True` identifies a replayed
+reply and `source=live` a live event. This only confirms a WebSocket send.
+Check in Element that the reply links to the original message.
+
 After each pass the agent waits five minutes before rescanning for delayed
 messages. The bridge confirms a text only after finding a successful Matrix
 event mapping in its database, including on duplicate delivery. Keep that
