@@ -315,6 +315,10 @@ func (p *Portal) handleWechatEvent(source *User, msg *wechat.Event) {
 		converted = p.convertWechatText(source, msg, intent)
 	case wechat.EventPhoto, wechat.EventSticker, wechat.EventVideo, wechat.EventAudio, wechat.EventFile:
 		converted = p.convertWechatMedia(source, msg, intent)
+		// A failure notice must not consume the history ID. Retry on the next pass.
+		if msg.Confirm != nil && msg.Type == wechat.EventPhoto && converted.Content.MsgType != event.MsgImage {
+			return
+		}
 	case wechat.EventLocation:
 		converted = p.convertWechatLocation(source, msg, intent)
 	case wechat.EventNotice:

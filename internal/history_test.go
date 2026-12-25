@@ -26,10 +26,14 @@ func TestHistoryConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	for _, n := range []int64{0, 42} {
+	for _, n := range []int64{0, 42, 43} {
+		payload := &wechat.Event{ID: "123", From: wechat.User{ID: "peer"}, Type: wechat.EventText}
+		if n == 43 {
+			payload.Type = wechat.EventPhoto
+			payload.Data = []*wechat.BlobData{{Name: "photo", Binary: []byte("test")}}
+		}
 		req := wechat.Message{ID: n, MXID: "@test:example.org", Type: wechat.MsgRequest,
-			Data: &wechat.Request{Type: wechat.ReqEvent, Data: &wechat.Event{
-				ID: "123", From: wechat.User{ID: "peer"}, Type: wechat.EventText}}}
+			Data: &wechat.Request{Type: wechat.ReqEvent, Data: payload}}
 		if err := conn.WriteJSON(req); err != nil {
 			t.Fatal(err)
 		}
@@ -54,7 +58,8 @@ func TestHistoryConfirmation(t *testing.T) {
 			t.Fatal(err)
 		}
 		if reply.ID != n || reply.MXID != req.MXID || reply.Type != wechat.MsgResponse ||
-			reply.Data.(*wechat.Response).Data.(*wechat.Event).ID != e.ID {
+			reply.Data.(*wechat.Response).Data.(*wechat.Event).ID != e.ID ||
+			reply.Data.(*wechat.Response).Data.(*wechat.Event).Data != nil {
 			t.Fatalf("unexpected receipt: %+v", reply)
 		}
 	}

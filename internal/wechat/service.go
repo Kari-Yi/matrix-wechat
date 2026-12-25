@@ -180,7 +180,7 @@ func (ws *WechatService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				ws.clientsLock.RUnlock()
 				if ok {
 					event := request.Data.(*Event)
-					if msg.ID != 0 && event.Type == EventText {
+					if msg.ID != 0 && (event.Type == EventText || event.Type == EventPhoto) {
 						// Reply on the originating socket, even if the agent reconnects.
 						receipt := Message{ID: msg.ID, MXID: msg.MXID, Type: MsgResponse,
 							Data: &Response{Type: RespEvent, Data: &Event{ID: event.ID}}}
