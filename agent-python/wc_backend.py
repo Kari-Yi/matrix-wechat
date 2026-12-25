@@ -29,10 +29,12 @@ import logging
 import os
 import queue
 import re
+import tempfile
 import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 import xml.etree.ElementTree as ET
 from typing import Any, Callable, Dict, List, Optional
 
@@ -797,6 +799,40 @@ class WcBackend:
         ok = os.path.isfile(target)
         log.info("media: download_attach(target=%r) id=%s status=%s exists=%s", target, msgid, status, ok)
         return ok
+
+    def history_image(self, account: str, extra: bytes) -> Optional[protocol.BlobData]:
+        """Resolve only a single local attachment under the current desktop profile."""
+        if (not account or account != self._self or not re.fullmatch(r"[\w@-]+", account)
+                or not isinstance(extra, bytes)):
+            return None
+        # BytesExtra may also contain a thumbnail. Never use an arbitrary path
+        # from a message, or search other accounts for a matching filename.
+        matches = set(re.findall(
+            rb"FileStorage/MsgAttach/([0-9a-f]{32})/Image/(\d{4}-\d{2})/([a-z0-9_-]{1,128}\.dat)",
+            extra.replace(b"\\", b"/"), re.I))
+        if len(matches) != 1:
+            return None
+        folder, month, name = (part.decode("ascii") for part in matches.pop())
+        if os.name == "nt":
+            documents = Path.home() / "Documents"
+        elif os.environ.get("WINEPREFIX"):
+            documents = Path(os.environ["WINEPREFIX"]) / "drive_c/users/agent/Documents"
+        else:
+            return None
+        root = documents / "WeChat Files" / account / "FileStorage" / "MsgAttach"
+        try:
+            path = root / folder / "Image" / month / name
+            if not path.resolve(strict=True).is_relative_to(root.resolve(strict=True)):
+                return None
+            if not path.is_file() or not 0 < path.stat().st_size <= 8 * 1024 * 1024:
+                return None
+            with tempfile.TemporaryDirectory(dir=self.workdir) as tmp:
+                local = _xor_decrypt(str(path), tmp, "image")
+                if not local or Path(local).suffix.lower() not in {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}:
+                    return None
+                return self._read_blob(local, "image")
+        except (OSError, RuntimeError):
+            return None
 
     def _fetch_image(self, msg: Any) -> str:
         msgid = int(getattr(msg, "id", 0) or 0)

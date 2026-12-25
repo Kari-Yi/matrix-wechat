@@ -12,6 +12,7 @@ import protocol
 
 log = logging.getLogger("agent.backfill")
 ALREADY_CONFIRMED = object()
+IMAGE_UNAVAILABLE = object()
 MAX_QUOTE = 512 * 1024
 MAX_COMPRESSED = 64 * 1024
 
@@ -84,11 +85,13 @@ class HistoryReceipts:
                 recorded += self.db.execute(
                     "INSERT OR IGNORE INTO delivered VALUES (?,?,?,?,?,?)", row).rowcount
         if recorded:
-            log.info("Saved %d text history confirmations", recorded)
+            log.info("Saved %d history confirmations", recorded)
 
-    def send(self, account, mxid, event, push):
+    def send(self, account, mxid, event, push, load_image=None):
         key = (account, mxid, event.chat.id, event.from_user.id, event.id)
         if self.db is None:
+            if load_image:
+                return IMAGE_UNAVAILABLE
             return push(event, 0, mxid)
         try:
             if self.db.execute(
@@ -99,7 +102,14 @@ class HistoryReceipts:
             log.exception("History cache read failed; using replay only")
             self.db.close()
             self.db = None
+            if load_image:
+                return IMAGE_UNAVAILABLE
             return push(event, 0, mxid)
+        if load_image:
+            blob = load_image()
+            if not blob:
+                return IMAGE_UNAVAILABLE
+            event.data = [blob]
         with self.lock:
             self.sequence += 1
             number = self.sequence
@@ -131,7 +141,7 @@ class HistoryReceipts:
 
 
 class TextBackfill:
-    def __init__(self, backend, deliver, wait_reason, days=7, batch=100, quotes=False):
+    def __init__(self, backend, deliver, wait_reason, days=7, batch=100, quotes=False, images=False):
         self.backend, self.deliver, self.wait_reason = backend, deliver, wait_reason
         self.days = max(1, min(int(days), 30))
         self.batch = max(1, min(int(batch), 200))
@@ -142,13 +152,15 @@ class TextBackfill:
         self.paused = None
         self.cached = self.pushed = 0
         self.quotes = quotes
+        self.images = images
+        self.images_skipped = self.images_pushed = self.images_cached = 0
         self.parsed_quotes = self.skipped_quotes = 0
         self.columns = {}
 
     def history_query(self, database, ts, local_id):
         fields = "localId, MsgSvrID, CreateTime, StrTalker, StrContent, Type"
         types = "Type=1"
-        if self.quotes:
+        if self.quotes or self.images:
             if database not in self.columns:
                 try:
                     info = self.backend.wcf.query_sql(database, "SELECT name FROM pragma_table_info('MSG')")
@@ -156,14 +168,20 @@ class TextBackfill:
                     log.warning("History schema lookup failed for %s; retrying next pass", database)
                     info = []
                 self.columns[database] = {str(r.get("name", "")).lower() for r in info or []}
-                if "subtype" not in self.columns[database]:
-                    log.warning("History quotes unavailable in %s; importing plain text", database)
+                if self.quotes and "subtype" not in self.columns[database]:
+                    log.warning("History quotes unavailable in %s; no subtype column", database)
+                if self.images and "bytesextra" not in self.columns[database]:
+                    log.warning("History images unavailable in %s; no BytesExtra column", database)
             columns = self.columns[database]
-            if "subtype" in columns:
+            if self.quotes and "subtype" in columns:
                 types = "(Type=1 OR (Type=49 AND SubType=57))"
                 if "compresscontent" in columns:
                     fields += (f", CASE WHEN Type=49 AND length(CompressContent)<={MAX_COMPRESSED} "
                                "THEN CompressContent ELSE X'' END AS QuoteBlob")
+            if self.images and "bytesextra" in columns:
+                types = f"({types} OR Type=3)"
+                fields += (", CASE WHEN Type=3 AND length(BytesExtra)<=65536 "
+                           "THEN BytesExtra ELSE X'' END AS ImageExtra")
         return (f"SELECT {fields} FROM MSG WHERE {types} AND IsSender=0 AND MsgSvrID>0 "
                 f"AND (CreateTime>{ts} OR (CreateTime={ts} AND localId>{local_id})) "
                 f"ORDER BY CreateTime, localId LIMIT {self.batch}")
@@ -200,6 +218,7 @@ class TextBackfill:
             self.paused = None
         if self.account != b._self:
             self.account = b._self
+            self.images_skipped = self.images_pushed = self.images_cached = 0
             self.parsed_quotes = self.skipped_quotes = 0
             self.columns.clear()
             self.cached = self.pushed = 0
@@ -220,14 +239,16 @@ class TextBackfill:
                     raise ValueError("History query returned no row list")
                 for row in rows:
                     event = self.event(row)
+                    image = int(row["Type"]) == 3
+                    result = IMAGE_UNAVAILABLE
                     if event is not None:
-                        result = self.deliver(event)
+                        result = self.deliver(event, row.get("ImageExtra")) if image else self.deliver(event)
                         if not result:
                             log.warning("Text history delivery interrupted; retrying current row")
                             return
                         if result is ALREADY_CONFIRMED:
                             self.cached += 1
-                        else:
+                        elif result is not IMAGE_UNAVAILABLE:
                             self.pushed += 1
                     if int(row["Type"]) == 49:
                         if event is None:
@@ -235,6 +256,14 @@ class TextBackfill:
                         else:
                             self.parsed_quotes += 1
                     self.cursors[database] = (int(row["CreateTime"]), int(row["localId"]))
+                    if image:
+                        if result is IMAGE_UNAVAILABLE:
+                            self.images_skipped += 1
+                        elif result is ALREADY_CONFIRMED:
+                            self.images_cached += 1
+                        else:
+                            self.images_pushed += 1
+                            return  # Limit uploads to one photo per scan step.
                 complete = complete and len(rows) < self.batch
             if complete:
                 # Revisit the window for delayed phone sync and failed Matrix
@@ -244,8 +273,11 @@ class TextBackfill:
                 self.cutoff = int(now) - self.days * 86400
                 self.next_scan = now + 300
                 log.info("Text history pass complete; replay window=%s days cached=%d pushed=%d "
-                         "quotes_parsed=%d quotes_skipped=%d", self.days, self.cached, self.pushed,
-                         self.parsed_quotes, self.skipped_quotes)
+                         "quotes_parsed=%d quotes_skipped=%d images_cached=%d images_pushed=%d "
+                         "images_skipped=%d", self.days, self.cached, self.pushed,
+                         self.parsed_quotes, self.skipped_quotes, self.images_cached,
+                         self.images_pushed, self.images_skipped)
+                self.images_skipped = self.images_pushed = self.images_cached = 0
                 self.parsed_quotes = self.skipped_quotes = 0
                 self.cached = self.pushed = 0
         except Exception:
@@ -271,11 +303,15 @@ class TextBackfill:
             if not parsed:
                 return None
             content, reply = parsed
-        if not content:
+        image = int(row["Type"]) == 3
+        if image and not self.images:
+            return None
+        if not image and not content:
             return None
         return protocol.Event(
             id=str(row["MsgSvrID"]), timestamp=int(row["CreateTime"]) * 1000,
             from_user=protocol.User(id=sender),
             chat=protocol.Chat(id=talker if group else self.account,
                                type=protocol.CHAT_GROUP if group else protocol.CHAT_PRIVATE),
-            type=protocol.EVENT_TEXT, content=content, reply=reply)
+            type=protocol.EVENT_PHOTO if image else protocol.EVENT_TEXT,
+            content="" if image else content, reply=reply)

@@ -364,10 +364,13 @@ class Agent:
     def backfill_loop(self):
         config = self.cfg.get("backfill", {})
 
-        def deliver(event):
+        def deliver(event, image_extra=None):
             if self.backend._self != importer.account or self.mxid != target:
                 return False
-            return self.receipts.send(importer.account, target, event, self.push_event)
+            loader = None
+            if event.type == protocol.EVENT_PHOTO:
+                loader = lambda: self.backend.history_image(importer.account, image_extra)
+            return self.receipts.send(importer.account, target, event, self.push_event, loader)
 
         def wait_reason():
             if self.ws is None:
@@ -378,6 +381,7 @@ class Agent:
 
         importer = TextBackfill(self.backend, deliver, wait_reason,
                                 quotes=config.get("quotes") is True,
+                                images=config.get("images") is True,
                                 days=config.get("days", 7), batch=config.get("batch", 100))
         try:
             self.receipts.open(os.path.join(self.backend.workdir, "backfill.sqlite3"))

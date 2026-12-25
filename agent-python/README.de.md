@@ -39,6 +39,7 @@ Der Import ist standardmäßig deaktiviert. In der Agent-Konfiguration (Einzelho
 backfill:
   enabled: true
   quotes: false
+  images: false
   days: 7
   batch: 100
 ```
@@ -49,7 +50,7 @@ Hook-Verbindung lokale `MSG*.db`-Datenbanken. Importiert werden empfangene reine
 Textnachrichten der letzten 7 Tage. `days` wird auf 1–30 und `batch` auf
 1–200 Zeilen je Datenbank und Abfrageschritt begrenzt; zwischen Schritten liegen
 mindestens 5 Sekunden. Gruppentexte benötigen einen erkennbaren Absenderpräfix.
-Eigene gesendete Nachrichten, Medien und sonstige Nachrichtentypen
+Eigene gesendete Nachrichten, Videos, Sprachnachrichten und sonstige Nachrichtentypen
 werden ausgelassen. Es erfolgt kein Abruf vom Handy oder aus der Cloud: Die
 Nachrichten müssen bereits im Desktop-Profil gespeichert sein.
 
@@ -59,7 +60,18 @@ oder LZ4-Blöcke aus `CompressContent`. Zitate benötigen den Originaltext
 und eine gültige Nachrichten-ID. Fehlt das Ziel in Matrix, kann die Antwort
 als einfacher Text erscheinen. `quotes_parsed` zählt erkannte Antworten einschließlich
 Cache-Treffern, `quotes_skipped` übersprungene Kandidaten. Bei fehlender
-Untertyp-Spalte bleibt der Import auf einfache Texte beschränkt.
+Untertyp-Spalte werden keine Zitate importiert.
+
+Für `images: true` zuerst Bridge und Agent aktualisieren. Ältere Bridges
+bestätigen Bilder nicht. Der Agent liest empfangene Fotos (Typ 3) bis 8 MiB,
+wenn `BytesExtra` genau einen passenden Bildpfad im lokalen
+`FileStorage/MsgAttach` des Kontos enthält. Gruppen erfordern einen eindeutigen
+Absenderpräfix. Pro Schritt wird höchstens ein Foto übertragen. Der Agent
+prüft vor dem Dateizugriff den Cache und entfernt die temporäre Kopie nach dem
+Einlesen. Fehlende Dateien werden im Zeitfenster erneut geprüft. Bei
+ausgefallenem Cache pausiert der Bildimport. Die Zähler `images_cached`,
+`images_pushed` und `images_skipped` zeigen bestätigte, übertragene und
+ausgelassene Bilder. Ein bereits zugeordnetes Matrix-Ereignis wird nicht ersetzt.
 
 Im Agentenlog kennzeichnet `source=history type=text reply=True` eine nachgeholte
 Zitatantwort, `source=live` eine Live-Übertragung. Diese Meldung bestätigt nur
@@ -76,7 +88,7 @@ Arbeitsverzeichnis speichert `backfill.sqlite3` die IDs von WeChat-Konto,
 Matrix-Benutzer, Chat, Absender und Nachricht sowie Zeitstempel ohne Textinhalt.
 Bei aktivem Import werden Einträge über 30 Tage stündlich entfernt.
 Fehlen Bestätigungen (etwa bei älteren Bridges) oder ist der Cache nicht
-verfügbar, wiederholt der Agent die Übertragung im eingestellten Zeitfenster.
+verfügbar, wiederholt der Agent die Textübertragung im eingestellten Zeitfenster.
 Auf den WeChat-Verlauf greift er nur lesend zu.
 
 Die Originalzeitstempel bleiben erhalten. Matrix erhält jedoch neue Ereignisse,
@@ -87,9 +99,9 @@ importierte Ereignisse bleiben bestehen.
 
 `Text history paused` nennt beim Wechsel des Wartegrunds die fehlende
 Voraussetzung (Bridge-Verbindung, Matrix-Benutzer, WeChat-Anmeldung oder Konto-ID).
-`Text history pass complete` zählt übersprungene bestätigte Texte (`cached`)
-und an die Bridge übertragene Texte (`pushed`). Neue Bestätigungen erscheinen
-getrennt als `Saved … text history confirmations`. Ein Durchlauf ohne Übertragung
+`Text history pass complete` zählt übersprungene bestätigte Einträge (`cached`)
+und an die Bridge übertragene Einträge (`pushed`) einschließlich Fotos. Neue Bestätigungen erscheinen
+getrennt als `Saved … history confirmations`. Ein Durchlauf ohne Übertragung
 belegt nur dann einen Cache-Treffer, wenn `cached` größer als null ist.
 
 ## Tests

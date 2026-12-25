@@ -38,6 +38,7 @@ Backfill is disabled by default. In the agent configuration (single-host:
 backfill:
   enabled: true
   quotes: false
+  images: false
   days: 7
   batch: 100
 ```
@@ -47,7 +48,7 @@ connected to a mapped Matrix user, it queries the existing hook's local
 `MSG*.db` databases. It imports incoming plain text from the last 7 days;
 `days` is limited to 1–30 and `batch` to 1–200 rows per database per scan step
 (steps are at least 5 seconds apart). Group texts require an identifiable
-sender prefix. Outgoing history, media and other message types
+sender prefix. Outgoing history, videos, voice notes and other message types
 are excluded. Nothing is downloaded from the phone or cloud: history must
 already be present in this desktop profile.
 
@@ -56,7 +57,17 @@ The agent reads XML from `StrContent` or LZ4 blocks from `CompressContent`.
 Quotes require the original text and a valid message ID. If the Matrix
 target is missing, the reply may appear as plain text. `quotes_parsed`
 counts recognized replies including cache hits, and `quotes_skipped` counts
-skipped candidates. Databases without a subtype column remain text-only.
+skipped candidates. Databases without a subtype column skip quotes.
+
+Upgrade both bridge and agent before setting `images: true`. Older bridges
+cannot confirm photos. Incoming photos (type 3) up to 8 MiB require a single
+matching image path in `BytesExtra` under the account's local
+`FileStorage/MsgAttach`. Groups require a sender prefix. The agent sends at
+most one photo per step, checks its cache before file access and removes the
+temporary copy after reading. Missing files are retried within the window.
+An unavailable cache suspends photo replay. The counters `images_cached`,
+`images_pushed` and `images_skipped` track confirmed, transmitted and skipped
+photos. Existing Matrix event mappings are never replaced.
 
 In the agent log, `source=history type=text reply=True` identifies a replayed
 reply and `source=live` a live event. This only confirms a WebSocket send.
@@ -72,7 +83,7 @@ The agent skips confirmed messages across restarts. Its work directory contains
 `backfill.sqlite3` with account, Matrix user, chat, sender and message IDs plus
 timestamps, without message bodies. Hourly cleanup removes entries older than
 30 days while backfill runs. Missing confirmations (including older bridges)
-or an unavailable cache cause replay within the configured window. WeChat
+or an unavailable cache cause text replay within the configured window. WeChat
 history queries remain read-only.
 
 Original timestamps are retained, but historical messages are sent as new
@@ -83,9 +94,9 @@ not delete imported events.
 
 `Text history paused` reports changes in what the agent is waiting for
 (bridge connection, Matrix user, WeChat login or account ID).
-`Text history pass complete` counts previously confirmed texts skipped
-(`cached`) and texts sent to the bridge (`pushed`). New confirmations are
-logged separately as `Saved … text history confirmations`. A pass with no
+`Text history pass complete` counts previously confirmed messages skipped
+(`cached`) and messages sent to the bridge (`pushed`), including photos. New confirmations are
+logged separately as `Saved … history confirmations`. A pass with no
 sends demonstrates a cache hit only if `cached` is positive.
 
 ## Tests

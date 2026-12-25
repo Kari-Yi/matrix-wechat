@@ -35,6 +35,7 @@ Linux 映像使用 `requirements-native.txt`，不包含僅用於程式碼產生
 backfill:
   enabled: true
   quotes: false
+  images: false
   days: 7
   batch: 100
 ```
@@ -43,14 +44,21 @@ backfill:
 透過現有 Hook 連線讀取本機 `MSG*.db`，補匯入最近 7 天收到的純文字。
 `days` 限制為 1–30；`batch` 限制為每個資料庫每輪 1–200 筆，
 輪次間隔至少 5 秒。群組訊息必須包含可識別的傳送者前綴。
-不匯入已傳送訊息、媒體及其他類型，也不從手機或雲端下載歷史；
+不匯入已傳送訊息、影片、語音及其他類型，也不從手機或雲端下載歷史；
 訊息必須已儲存在目前的桌面用戶端中。
 
 設為 `quotes: true` 可額外匯入收到的文字引用回覆（類型 49，子類型 57）。
 代理讀取 `StrContent` 中的 XML 或 `CompressContent` 中的 LZ4 資料區塊。
 引用必須包含原文和有效的訊息 ID。若 Matrix 中缺少原訊息，回覆可能顯示為純文字。
 `quotes_parsed` 統計已識別的回覆（包括快取命中），`quotes_skipped` 統計略過的候選訊息。
-若資料庫沒有子類型欄位，僅匯入純文字。
+若資料庫沒有子類型欄位，略過引用回覆。
+
+啟用 `images: true` 前請更新橋接和代理，舊版橋接無法確認圖片。
+僅處理收到且大小不超過 8 MiB 的圖片（類型 3）。`BytesExtra` 必須能比對到
+目前帳號本機 `FileStorage/MsgAttach` 下唯一的圖片路徑，群組訊息需要傳送者前綴。
+每輪最多傳送一張。讀取檔案前先檢查快取，讀取後刪除暫存副本。時間範圍內會重試缺少的檔案。
+快取無法使用時暫停圖片補匯入。`images_cached`、`images_pushed` 和 `images_skipped`
+分別統計已確認、已傳送和略過的圖片。不會取代既有的 Matrix 事件對應紀錄。
 
 代理日誌中的 `source=history type=text reply=True` 表示補匯入的引用回覆，
 `source=live` 表示即時事件。此日誌僅確認 WebSocket 傳送成功。
@@ -63,15 +71,15 @@ backfill:
 代理重新啟動後會略過已確認的訊息。工作目錄中的 `backfill.sqlite3` 僅儲存微信帳號、
 Matrix 使用者、聊天室、傳送者和訊息的 ID 以及時間戳記，不儲存內文。
 補匯執行時每小時清除超過 30 天的紀錄。若未收到確認（包括使用舊版橋接）
-或快取無法使用，代理會在設定的時間範圍內重送。微信歷史紀錄僅供讀取。
+或快取無法使用，代理會在設定的時間範圍內重送文字。微信歷史紀錄僅供讀取。
 
 保留原始時間戳，但歷史訊息作為新的 Matrix 事件傳送，可能觸發通知；
 不保證插入原始時間軸位置或跨資料庫的全域順序。
 設定 `enabled: false` 並重新啟動代理可停止補匯入，不會刪除已匯入事件。
 `Text history paused` 會在等待原因改變時記錄所缺條件（橋接連線、Matrix 使用者、
 微信登入或帳號 ID）。`Text history pass complete` 中的 `cached` 表示略過的已確認
-文字訊息數，`pushed` 表示傳送到橋接的文字訊息數。新確認另記為
-`Saved … text history confirmations`。沒有傳送訊息時，只有 `cached` 大於零才能證明快取命中。
+訊息數，`pushed` 表示傳送到橋接的訊息數，均包含圖片。新確認另記為
+`Saved … history confirmations`。沒有傳送訊息時，只有 `cached` 大於零才能證明快取命中。
 
 ## 測試
 

@@ -20,12 +20,13 @@ self_wxid: ""
 # timeouts. A confirmed logout never triggers recovery.
 hook_recovery: true
 
-# Experimental incoming text replay from the local desktop MSG databases.
-# No phone/cloud retrieval, outgoing messages or media.
+# Experimental incoming history replay from the local desktop MSG databases.
+# No phone/cloud retrieval or outgoing messages.
 # Rechecks the window every five minutes; the bridge deduplicates message IDs.
 backfill:
   enabled: false
   quotes: false  # Also import incoming type-57 replies to text.
+  images: false  # Local photos up to 8 MiB. Update the bridge and agent first.
   days: 7  # Clamped to 1..30.
   batch: 100  # Rows per database per pass, clamped to 1..200.
 

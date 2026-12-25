@@ -35,6 +35,7 @@ Linux 镜像使用 `requirements-native.txt`，其中不包含仅用于代码生
 backfill:
   enabled: true
   quotes: false
+  images: false
   days: 7
   batch: 100
 ```
@@ -43,14 +44,21 @@ backfill:
 Hook 连接读取本地 `MSG*.db`，补导最近 7 天收到的纯文本。
 `days` 限制为 1–30；`batch` 限制为每个数据库每轮 1–200 条，
 轮次间隔至少 5 秒。群消息必须包含可识别的发送者前缀。
-不导入已发送消息、媒体及其他类型，也不从手机或云端下载历史；
+不导入已发送消息、视频、语音及其他类型，也不从手机或云端下载历史；
 消息必须已保存在当前桌面客户端中。
 
 设为 `quotes: true` 可额外导入收到的文本引用回复（类型 49，子类型 57）。
 代理读取 `StrContent` 中的 XML 或 `CompressContent` 中的 LZ4 数据块。
 引用必须包含原文和有效的消息 ID。若 Matrix 中缺少原消息，回复可能显示为普通文本。
 `quotes_parsed` 统计已识别的回复（包括缓存命中），`quotes_skipped` 统计跳过的候选消息。
-若数据库没有子类型列，仅导入纯文本。
+若数据库没有子类型列，跳过引用回复。
+
+启用 `images: true` 前请更新桥接和代理，旧版桥接无法确认图片。
+仅处理收到的、大小不超过 8 MiB 的图片（类型 3）。`BytesExtra` 必须能匹配
+当前账号本地 `FileStorage/MsgAttach` 下唯一的图片路径，群消息需要发送者前缀。
+每轮最多发送一张。读取文件前先检查缓存，读取后删除临时副本。窗口内会重试缺失的文件。
+缓存不可用时暂停图片补导。`images_cached`、`images_pushed` 和 `images_skipped`
+分别统计已确认、已发送和跳过的图片。不会替换已有的 Matrix 事件映射。
 
 代理日志中的 `source=history type=text reply=True` 表示补导的引用回复，
 `source=live` 表示实时事件。该日志仅确认 WebSocket 发送成功。
@@ -63,15 +71,15 @@ Hook 连接读取本地 `MSG*.db`，补导最近 7 天收到的纯文本。
 代理重启后会跳过已确认的消息。工作目录中的 `backfill.sqlite3` 仅保存微信账号、
 Matrix 用户、会话、发送者和消息的 ID 以及时间戳，不保存正文。
 补导运行时每小时清理超过 30 天的记录。若未收到确认（包括使用旧版桥接）
-或缓存不可用，代理会在设定的时间窗口内重发。微信历史记录仅供读取。
+或缓存不可用，代理会在设定的时间窗口内重发文本。微信历史记录仅供读取。
 
 保留原始时间戳，但历史消息作为新的 Matrix 事件发送，可能触发通知；
 不保证插入原始时间线位置或跨数据库的全局顺序。
 设置 `enabled: false` 并重启代理可停止补导，不会删除已导入事件。
 `Text history paused` 在等待原因变化时记录所缺条件（桥接连接、Matrix 用户、
 微信登录或账号 ID）。`Text history pass complete` 中的 `cached` 表示跳过的已确认
-文本数，`pushed` 表示发送到桥接的文本数。新确认单独记录为
-`Saved … text history confirmations`。没有发送消息时，只有 `cached` 大于零才能证明命中缓存。
+消息数，`pushed` 表示发送到桥接的消息数，均包含图片。新确认单独记录为
+`Saved … history confirmations`。没有发送消息时，只有 `cached` 大于零才能证明命中缓存。
 
 ## 测试
 
